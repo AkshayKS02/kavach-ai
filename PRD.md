@@ -72,11 +72,15 @@ Goal: Build a complete, runnable hackathon prototype of Kavach (Vernacular Pre-S
 }
 ```
 
-(`category` enum: `"walk_away_trap" | "missing_clause" | "negotiate"`. `bbox` is normalized `[y_min, x_min, y_max, x_max]` in `0..1000` or `null`.)
+(`category` enum: `"walk_away_trap" | "missing_clause" | "negotiate"`. `bbox` is normalized `[y_min, x_min, y_max, x_max]` in `0..1000` or `null`. `page_number` is `int | null` (`>= 1` when present) and `verbatim_quote` is `string | null` for unanchored omissions. Optional `Finding` flags with default `false`: `is_handwritten_override` (`boolean`) and `needs_human_review` (`boolean`).)
+
+(`CostBreakdown` keeps `printed_monthly_cost` / `true_monthly_cost` field names for both document types: for `supplier_quote`, they represent total quote value rather than a recurring monthly cost. `printed_monthly_cost` preserves the **pre-override printed base** (`base_monthly_rent` or `quoted_amount`); when a handwritten override increases the base, an explicit positive `+₹X handwritten ... override` add-on is appended, while a downward override keeps `CostAddOn.amount >= 0`, records the signed delta in internal cash-flow metadata, and sets `true_monthly_cost` to the effective lower total.)
 
 ### 3. `GET /api/scans?device_id=<id>`
 
 Returns array of scan summaries (`id`, `title`, `doc_type`, `created_at`, `walk_away_count`, `missing_count`, `true_monthly_cost`, `status_badge`).
+
+(`status_badge` enum: `"critical" | "warning" | "safe"`. Canonical policy: `walk_away_count >= 1` → `"critical"`; else any other actionable finding (`missing_count >= 1` or any `negotiate` finding) → `"warning"`; else `"safe"`.)
 
 ---
 
