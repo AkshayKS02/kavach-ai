@@ -1,0 +1,9 @@
+# Real contract photos & local ground-truth files (may contain PII — never commit)
+dataset/
+ground_truth.json
+
+# Python bytecode & local temporary outputs
+__pycache__/
+*.py[cod]
+*.tmp
+.pytest_cache/
