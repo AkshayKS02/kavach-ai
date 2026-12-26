@@ -109,6 +109,14 @@ def _classify_supplier_eligibility(
         )
 
     # Normal case: user_role == BUYER. Use ONLY supplier metadata — never user's business_profile.
+    if (
+        extraction.supplier_udyam_registered is True
+        and extraction.supplier_enterprise_tier == EnterpriseTier.UNREGISTERED
+    ):
+        return (
+            "needs_review",
+            "document shows conflicting Udyam registration (registered=true but tier=unregistered)",
+        )
     if extraction.supplier_udyam_registered is False:
         return (
             "non_qualifying",
@@ -179,48 +187,91 @@ def evaluate_supplier_quote(
     page, quote, bbox, hw = _span_fields(extraction, "payment_terms", "payment")
 
     if payment_days is None:
-        findings.append(
-            Finding(
-                id="quote-missing-payment-timeline",
-                category=FindingCategory.MISSING_CLAUSE,
-                is_omission=True,
-                title_en="No Written Payment Timeline",
-                title_kn="ಪಾವತಿ ಅವಧಿ ಲಿಖಿತವಾಗಿಲ್ಲ",
-                summary_en=(
-                    "Quote does not specify payment days; default 15-day statutory rule "
-                    "may apply if supplier qualifies."
-                ),
-                summary_kn=(
-                    "ಪಾವತಿ ದಿನಗಳ ಉಲ್ಲೇಖವಿಲ್ಲ; ಪೂರೈಕೆದಾರರು ಅರ್ಹರಾದರೆ 15 ದಿನಗಳ ನಿಯಮ ಅನ್ವಯಿಸಬಹುದು."
-                ),
-                explanation_en=(
-                    "Without a written payment clause, commercial disputes are harder to settle. "
-                    "Where a supplier is a qualifying Udyam Micro/Small manufacturer or service "
-                    "provider, MSMED Act 2006 Sec 15 sets a 15-day default payment period from "
-                    "acceptance/deemed acceptance when no written agreement exists. "
-                    "Commercial risk flag only — confirm eligibility with a CA."
-                ),
-                explanation_kn=(
-                    "ಲಿಖಿತ ಪಾವತಿ ಅವಧಿ ಇಲ್ಲದಿದ್ದರೆ ಮುಂದೆ ಗೊಂದಲವಾಗಬಹುದು. ಪೂರೈಕೆದಾರರು ಅರ್ಹ ಉದ್ಯಮ್ "
-                    "ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಉತ್ಪಾದಕ ಅಥವಾ ಸೇವಾ ಪೂರೈಕೆದಾರರಾಗಿದ್ದರೆ MSMED ಸೆಕ್ಷನ್ 15 ರಂತೆ "
-                    "15 ದಿನಗಳ ಡಿಫಾಲ್ಟ್ ಅವಧಿ ಅನ್ವಯಿಸಬಹುದು. ಇದನ್ನು ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ."
-                ),
-                page_number=page,
-                verbatim_quote=quote,
-                bbox=bbox,
-                statutory_ref="MSMED Act, 2006 Sec 15 (15-day unwritten default — verify eligibility)",
-                counter_offer_en=(
-                    "Sir, before confirming this order, could we clearly write the payment "
-                    "timeline (within 30–45 days of delivery/acceptance) on the quote?"
-                ),
-                counter_offer_kn=(
-                    "ಸರ್, ಆರ್ಡರ್ ದೃಢಪಡಿಸುವ ಮೊದಲು ಪಾವತಿ ಅವಧಿಯನ್ನು (ಸ್ವೀಕಾರದ ನಂತರ 30–45 ದಿನಗಳೊಳಗೆ) "
-                    "ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
-                ),
-                is_handwritten_override=hw,
-                needs_human_review=True,
+        if eligibility == "non_qualifying":
+            findings.append(
+                Finding(
+                    id="quote-missing-payment-timeline",
+                    category=FindingCategory.MISSING_CLAUSE,
+                    is_omission=True,
+                    title_en="No Written Payment Timeline",
+                    title_kn="ಪಾವತಿ ಅವಧಿ ಲಿಖಿತವಾಗಿಲ್ಲ",
+                    summary_en=(
+                        "Quote does not specify payment days; set a clear written deadline "
+                        "to prevent billing disputes."
+                    ),
+                    summary_kn=(
+                        "ಪಾವತಿ ದಿನಗಳ ಉಲ್ಲೇಖವಿಲ್ಲ; ಗೊಂದಲ ತಪ್ಪಿಸಲು ಲಿಖಿತ ಗಡುವು ಸೇರಿಸಿ."
+                    ),
+                    explanation_en=(
+                        f"Without a written payment clause, commercial disputes are harder to "
+                        f"settle. Based on {eligibility_reason}, MSMED Sec 15 does not apply "
+                        "here, so agree on a clear written payment deadline (e.g., 30–45 days "
+                        "from delivery/acceptance)."
+                    ),
+                    explanation_kn=(
+                        f"ಲಿಖಿತ ಪಾವತಿ ಅವಧಿ ಇಲ್ಲದಿದ್ದರೆ ಮುಂದೆ ಗೊಂದಲವಾಗಬಹುದು ({eligibility_reason}). "
+                        "MSMED ಸೆಕ್ಷನ್ 15 ಇಲ್ಲಿ ಅನ್ವಯಿಸುವುದಿಲ್ಲ; ಆದರೂ ಸ್ಪಷ್ಟ 30–45 ದಿನಗಳ ಪಾವತಿ "
+                        "ಗಡುವನ್ನು ಲಿಖಿತವಾಗಿ ಸೇರಿಸಿ."
+                    ),
+                    page_number=page,
+                    verbatim_quote=quote,
+                    bbox=bbox,
+                    statutory_ref=None,
+                    counter_offer_en=(
+                        "Sir, before confirming this order, could we clearly write the payment "
+                        "timeline (within 30–45 days of delivery/acceptance) on the quote?"
+                    ),
+                    counter_offer_kn=(
+                        "ಸರ್, ಆರ್ಡರ್ ದೃಢಪಡಿಸುವ ಮೊದಲು ಪಾವತಿ ಅವಧಿಯನ್ನು (ಸ್ವೀಕಾರದ ನಂತರ 30–45 ದಿನಗಳೊಳಗೆ) "
+                        "ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
+                    ),
+                    is_handwritten_override=hw,
+                    needs_human_review=False,
+                )
             )
-        )
+        else:
+            findings.append(
+                Finding(
+                    id="quote-missing-payment-timeline",
+                    category=FindingCategory.MISSING_CLAUSE,
+                    is_omission=True,
+                    title_en="No Written Payment Timeline",
+                    title_kn="ಪಾವತಿ ಅವಧಿ ಲಿಖಿತವಾಗಿಲ್ಲ",
+                    summary_en=(
+                        "Quote does not specify payment days; default 15-day statutory rule "
+                        "may apply if supplier qualifies."
+                    ),
+                    summary_kn=(
+                        "ಪಾವತಿ ದಿನಗಳ ಉಲ್ಲೇಖವಿಲ್ಲ; ಪೂರೈಕೆದಾರರು ಅರ್ಹರಾದರೆ 15 ದಿನಗಳ ನಿಯಮ ಅನ್ವಯಿಸಬಹುದು."
+                    ),
+                    explanation_en=(
+                        "Without a written payment clause, commercial disputes are harder to settle. "
+                        "Where a supplier is a qualifying Udyam Micro/Small manufacturer or service "
+                        "provider, MSMED Act 2006 Sec 15 sets a 15-day default payment period from "
+                        "acceptance/deemed acceptance when no written agreement exists. "
+                        "Commercial risk flag only — confirm eligibility with a CA."
+                    ),
+                    explanation_kn=(
+                        "ಲಿಖಿತ ಪಾವತಿ ಅವಧಿ ಇಲ್ಲದಿದ್ದರೆ ಮುಂದೆ ಗೊಂದಲವಾಗಬಹುದು. ಪೂರೈಕೆದಾರರು ಅರ್ಹ ಉದ್ಯಮ್ "
+                        "ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಉತ್ಪಾದಕ ಅಥವಾ ಸೇವಾ ಪೂರೈಕೆದಾರರಾಗಿದ್ದರೆ MSMED ಸೆಕ್ಷನ್ 15 ರಂತೆ "
+                        "15 ದಿನಗಳ ಡಿಫಾಲ್ಟ್ ಅವಧಿ ಅನ್ವಯಿಸಬಹುದು. ಇದನ್ನು ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ."
+                    ),
+                    page_number=page,
+                    verbatim_quote=quote,
+                    bbox=bbox,
+                    statutory_ref="MSMED Act, 2006 Sec 15 (15-day unwritten default — verify eligibility)",
+                    counter_offer_en=(
+                        "Sir, before confirming this order, could we clearly write the payment "
+                        "timeline (within 30–45 days of delivery/acceptance) on the quote?"
+                    ),
+                    counter_offer_kn=(
+                        "ಸರ್, ಆರ್ಡರ್ ದೃಢಪಡಿಸುವ ಮೊದಲು ಪಾವತಿ ಅವಧಿಯನ್ನು (ಸ್ವೀಕಾರದ ನಂತರ 30–45 ದಿನಗಳೊಳಗೆ) "
+                        "ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
+                    ),
+                    is_handwritten_override=hw,
+                    needs_human_review=(eligibility == "needs_review"),
+                )
+            )
     elif payment_days > MSMED_MAX_WRITTEN_DAYS:
         # > 45 days (e.g., Net 60, Net 90)
         written_caveat_en = (
@@ -712,5 +763,54 @@ def evaluate_supplier_quote(
                     is_handwritten_override=a_hw,
                 )
             )
+
+    # ------------------------------------------------------------------
+    # 3. Handwritten Numeric Override Traceability Notice
+    # ------------------------------------------------------------------
+    overridden_fields: list[str] = []
+    for field_name in ("quoted_amount", "freight_or_packing_fee"):
+        _, was_overridden = extraction.effective_amount(field_name)
+        if was_overridden:
+            overridden_fields.append(field_name)
+
+    if overridden_fields:
+        fields_list = ", ".join(overridden_fields)
+        hw_page, hw_quote, hw_bbox, _ = _span_fields(
+            extraction, *overridden_fields, "price", "total"
+        )
+        findings.append(
+            Finding(
+                id="quote-handwritten-override",
+                category=FindingCategory.NEGOTIATE,
+                is_omission=False,
+                title_en="Handwritten Price Edit Detected",
+                title_kn="ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಿದ ಬೆಲೆ ಪತ್ತೆಯಾಗಿದೆ",
+                summary_en=f"Manual edit overrides printed quote text for: {fields_list}.",
+                summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_list}.",
+                explanation_en=(
+                    f"Handwritten changes were used for {fields_list} in the quote total. "
+                    "Ask the supplier to countersign and date next to every handwritten edit "
+                    "before sending an advance or confirming the order."
+                ),
+                explanation_kn=(
+                    f"ಒಟ್ಟು ಮೊತ್ತದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ. "
+                    "ಮುಂಗಡ ಹಣ ಕಳುಹಿಸುವ ಮೊದಲು ಪ್ರತಿ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ ಪೂರೈಕೆದಾರರ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಪಡೆಯಿರಿ."
+                ),
+                page_number=hw_page,
+                verbatim_quote=hw_quote,
+                bbox=hw_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, please share a revised printed quote or initial and date next to "
+                    "the handwritten price changes so both our records match."
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, ನಮ್ಮ ಇಬ್ಬರ ಲೆಕ್ಕಪತ್ರ ಸರಿಹೊಂದಲು ಪರಿಷ್ಕೃತ ಮುದ್ರಿತ ಕೊಟೇಶನ್ ನೀಡಿ ಅಥವಾ "
+                    "ಕೈಬರಹದ ಬದಲಾವಣೆಗಳ ಪಕ್ಕದಲ್ಲಿ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಹಾಕಿ."
+                ),
+                is_handwritten_override=True,
+                needs_human_review=True,
+            )
+        )
 
     return findings, cost_breakdown

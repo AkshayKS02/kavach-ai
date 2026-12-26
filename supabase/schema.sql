@@ -48,19 +48,20 @@ create index if not exists idx_scans_device_created_at
 
 alter table public.scans enable row level security;
 
--- Optional policy if the mobile client ever reads directly with an anon JWT
--- carrying an `x-device-id` header or custom claim. For the prototype, prefer
--- routing reads through GET /api/scans and GET /api/scans/{id}.
+-- Deny direct anon/authenticated client reads and mutations by default because
+-- a plain `x-device-id` header is client-spoofable without verified JWT auth.
+-- All prototype reads and writes go through the FastAPI backend using
+-- SUPABASE_SERVICE_ROLE_KEY.
 drop policy if exists "scans_select_own_device" on public.scans;
-create policy "scans_select_own_device"
+drop policy if exists "scans_deny_direct_select" on public.scans;
+create policy "scans_deny_direct_select"
     on public.scans
     for select
-    using (
-        device_id = coalesce(
-            current_setting('request.headers', true)::jsonb ->> 'x-device-id',
-            ''
-        )
-    );
+    using (false);
+
+-- If you later adopt Supabase Auth JWTs with a signed `sub`/`device_id` claim,
+-- replace `scans_deny_direct_select` with a policy checking `auth.uid()` or the
+-- signed JWT claim rather than an unsigned request header.
 
 -- Explicitly deny direct anon/authenticated client mutations (backend writes via service role).
 drop policy if exists "scans_deny_direct_insert" on public.scans;

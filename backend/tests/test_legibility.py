@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from app.legibility import (
+    MAX_IMAGE_BYTES,
     LegibilityConfig,
     check_legibility,
     check_legibility_bytes,
@@ -170,3 +171,6 @@ def test_invalid_inputs_raise_value_error(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="page_number"):
         check_legibility(_make_sharp_document(), page_number=0)
+
+    with pytest.raises(ValueError, match="maximum allowed size"):
+        check_legibility_bytes(b"0" * (MAX_IMAGE_BYTES + 1))

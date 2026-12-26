@@ -262,7 +262,7 @@ def evaluate_lease(
                     "for building expenses you do not control. Ask for a fixed monthly amount "
                     "or annual cap backed by actual association receipts."
                 ),
-                explanation_kn = (
+                explanation_kn=(
                     "ನಿರ್ವಹಣಾ ಶುಲ್ಕಕ್ಕೆ ಮಿತಿಯಿಲ್ಲದಿದ್ದರೆ ಅನಿರೀಕ್ಷಿತ ಮಾಸಿಕ ಬಿಲ್‌ಗಳು ಬರಬಹುದು. "
                     "ನಿಗದಿತ ಮಾಸಿಕ ಶುಲ್ಕ ಅಥವಾ ರಸೀದಿ ಆಧಾರಿತ ವಾರ್ಷಿಕ ಮಿತಿ ಕೇಳಿ."
                 ),

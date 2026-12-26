@@ -124,8 +124,13 @@ class LeaseExtraction(BaseModel):
     @field_validator("handwritten_overrides")
     @classmethod
     def _validate_overrides(cls, overrides: dict[str, float]) -> dict[str, float]:
+        allowed = {"base_monthly_rent", "cam_monthly", "security_deposit"}
         for key, value in overrides.items():
-            if not math.isfinite(value) or value < 0:
+            if key not in allowed:
+                raise ValueError(
+                    f"unknown handwritten override field '{key}'; allowed: {sorted(allowed)}"
+                )
+            if isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"handwritten override for '{key}' must be finite and non-negative")
         return overrides
 
@@ -185,8 +190,13 @@ class SupplierQuoteExtraction(BaseModel):
     @field_validator("handwritten_overrides")
     @classmethod
     def _validate_overrides(cls, overrides: dict[str, float]) -> dict[str, float]:
+        allowed = {"quoted_amount", "freight_or_packing_fee"}
         for key, value in overrides.items():
-            if not math.isfinite(value) or value < 0:
+            if key not in allowed:
+                raise ValueError(
+                    f"unknown handwritten override field '{key}'; allowed: {sorted(allowed)}"
+                )
+            if isinstance(value, bool) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"handwritten override for '{key}' must be finite and non-negative")
         return overrides
 

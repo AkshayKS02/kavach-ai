@@ -15,6 +15,9 @@ import numpy as np
 from app.schemas import LegibilityResponse, ProblemQuadrant
 
 
+MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MiB safeguard against oversized uploads
+
+
 @dataclass(frozen=True)
 class LegibilityConfig:
     """Calibrated thresholds for mobile document photography."""
@@ -202,6 +205,10 @@ def check_legibility_bytes(
     """Decode raw image bytes via OpenCV and evaluate legibility."""
     if not data:
         raise ValueError("image bytes are empty")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise ValueError(
+            f"image payload exceeds maximum allowed size ({MAX_IMAGE_BYTES} bytes)"
+        )
     buffer = np.frombuffer(data, dtype=np.uint8)
     decoded = cv2.imdecode(buffer, cv2.IMREAD_UNCHANGED)
     if decoded is None:

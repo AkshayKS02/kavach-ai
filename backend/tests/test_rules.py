@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 import pytest
 from pydantic import ValidationError
 
@@ -26,8 +24,6 @@ from app.rules.models import (
 from app.rules.quote_rules import evaluate_supplier_quote
 from app.schemas import (
     BusinessProfile,
-    CostAddOn,
-    CostBreakdown,
     DocType,
     Finding,
     FindingCategory,
@@ -561,3 +557,45 @@ def test_quote_pricing_omissions_and_advance_boundaries() -> None:
     sla_findings, _ = evaluate_supplier_quote(with_sla, BusinessProfile.UDYAM_MICRO)
     adv_f = next(f for f in sla_findings if f.id == "quote-high-nonrefundable-advance")
     assert adv_f.category == FindingCategory.NEGOTIATE
+
+
+def test_review_regressions_override_keys_contradictory_udyam_and_non_qualifying_omission() -> None:
+    # Unknown handwritten override keys fail loudly instead of being silently ignored
+    with pytest.raises(ValidationError, match="unknown handwritten override"):
+        LeaseExtraction(base_monthly_rent=25000, handwritten_overrides={"base_rent": 28000})
+
+    with pytest.raises(ValidationError, match="unknown handwritten override"):
+        SupplierQuoteExtraction(quoted_amount=50000, handwritten_overrides={"amount": 55000})
+
+    # Contradictory supplier Udyam registration (registered=True, tier=UNREGISTERED) -> CA review
+    contradictory = _clean_quote(
+        payment_days=90,
+        supplier_udyam_registered=True,
+        supplier_enterprise_tier=EnterpriseTier.UNREGISTERED,
+    )
+    c_findings, _ = evaluate_supplier_quote(contradictory, BusinessProfile.UDYAM_MICRO)
+    c_net = next(f for f in c_findings if f.id == "quote-payment-over-45-review")
+    assert c_net.needs_human_review is True
+    assert "conflicting" in c_net.explanation_en.lower()
+
+    # Non-qualifying supplier with missing payment days gets no Sec 15 statutory ref
+    non_qual_missing_days = _clean_quote(
+        payment_days=None,
+        supplier_activity_type=EnterpriseActivity.PURE_TRADER,
+    )
+    nq_findings, _ = evaluate_supplier_quote(non_qual_missing_days, BusinessProfile.UDYAM_MICRO)
+    nq_missing = next(f for f in nq_findings if f.id == "quote-missing-payment-timeline")
+    assert nq_missing.statutory_ref is None
+    assert nq_missing.needs_human_review is False
+
+    # Handwritten price edit on quote emits traceability finding
+    hw_quote = _clean_quote(
+        quoted_amount=100000,
+        handwritten_overrides={"quoted_amount": 115000},
+    )
+    hw_findings, hw_cb = evaluate_supplier_quote(hw_quote, BusinessProfile.UDYAM_MICRO)
+    assert hw_cb.printed_monthly_cost == 115000
+    hw_f = next(f for f in hw_findings if f.id == "quote-handwritten-override")
+    assert hw_f.category == FindingCategory.NEGOTIATE
+    assert hw_f.is_handwritten_override is True
+    assert hw_f.needs_human_review is True
