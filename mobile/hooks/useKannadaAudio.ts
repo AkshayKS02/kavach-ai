@@ -71,10 +71,10 @@ export function useKannadaAudio({
   }, [clearTimer, hasRemoteAudio, player, status.playing]);
 
   useEffect(() => {
-    if (status.didJustFinish) {
+    if (hasRemoteAudio && status.didJustFinish) {
       void player.seekTo(0);
     }
-  }, [player, status.didJustFinish]);
+  }, [hasRemoteAudio, player, status.didJustFinish]);
 
   useEffect(() => {
     return () => {

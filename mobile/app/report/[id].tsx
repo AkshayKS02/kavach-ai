@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -33,6 +33,11 @@ export default function ReportScreen() {
   }, [report]);
 
   const [activePage, setActivePage] = useState<number>(availablePages[0] ?? 1);
+
+  useEffect(() => {
+    setActivePage(availablePages[0] ?? 1);
+    setFilterTab('all');
+  }, [report?.id]);
 
   const summaryText = report
     ? language === 'kn'

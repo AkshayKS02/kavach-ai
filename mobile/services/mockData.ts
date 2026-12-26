@@ -311,7 +311,7 @@ export function deriveScanSummary(report: ScanReport): ScanSummary {
   const missingCount = report.findings.filter((f) => f.category === 'missing_clause').length;
 
   let statusBadge = 'safe';
-  if (walkAwayCount >= 2 || (walkAwayCount >= 1 && missingCount >= 2)) {
+  if (walkAwayCount >= 2) {
     statusBadge = 'critical';
   } else if (walkAwayCount >= 1 || missingCount >= 1) {
     statusBadge = 'warning';

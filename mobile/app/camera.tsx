@@ -185,7 +185,7 @@ export default function CameraScreen() {
   };
 
   const docShort = getDocShortLabel(docType, language);
-  const totalLabel = Math.max(pages.length, 1);
+  const totalLabel = Math.max(pages.length, selectedIndex + 1);
   const pillText = `${s.pageOf(
     activePage?.pageNumber ?? selectedIndex + 1,
     totalLabel
@@ -239,7 +239,7 @@ export default function CameraScreen() {
                 facing="back"
                 enableTorch={flashEnabled}
               />
-            ) : cameraMode && permission && !permission.granted ? (
+            ) : cameraMode && !permission?.granted ? (
               <View style={styles.permissionFallback}>
                 <MaterialIcons name="no-photography" size={32} color={colors.onPrimary} />
                 <Text style={[typography.titleMd, styles.permTitle]}>
@@ -422,8 +422,11 @@ export default function CameraScreen() {
 
               {pages.length < MAX_PAGES ? (
                 <Pressable
-                  onPress={() => {
+                  onPress={async () => {
                     setSelectedIndex(pages.length);
+                    if (Platform.OS !== 'web' && !permission?.granted) {
+                      await requestPermission();
+                    }
                     setCameraMode(true);
                   }}
                   accessibilityRole="button"
