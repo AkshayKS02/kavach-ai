@@ -1,0 +1,331 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kavach — Home Dashboard</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="3eb2cb46f5e5d564===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#1E3A5F',
+        'on-primary': '#FFFFFF',
+        'primary-container': '#EBF1FF',
+        'on-primary-container': '#001C3B',
+        'secondary': '#15803D',
+        'on-secondary': '#FFFFFF',
+        'secondary-container': '#DCFCE7',
+        'on-secondary-container': '#005323',
+        'surface': '#FAF9F6',
+        'on-surface': '#1A1C1E',
+        'surface-container': '#FFFFFF',
+        'on-surface-container': '#1A1C1E',
+        'surface-container-low': '#F1F0F4',
+        'on-surface-variant': '#46474A',
+        'outline': '#77777A',
+        'outline-variant': '#E5E7EB',
+        'error': '#C62828',
+        'on-error': '#FFFFFF',
+        'error-container': '#FEE2E2',
+        'on-error-container': '#93000E',
+        'warning': '#B45309',
+        'on-warning': '#FFFFFF',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#763300',
+        'safe': '#15803D',
+        'on-safe': '#FFFFFF',
+        'safe-container': '#DCFCE7',
+        'on-safe-container': '#005323',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '20px',
+        'section': '24px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Noto Sans"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['24px', { lineHeight: '34px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '-0.2px', fontWeight: '700' }],
+        'title-lg': ['18px', { lineHeight: '26px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['18px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '200ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600&amp;family=Noto+Sans+Kannada:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+    body {
+      font-family: "Noto Sans", "Noto Sans Kannada", sans-serif;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface antialiased">
+  <div class="min-h-screen w-full max-w-[393px] mx-auto bg-surface flex flex-col pb-[104px]">
+
+    <!-- 1. Compact Top Bar -->
+    <header class="w-full px-page-margin pt-gutter-lg pb-gutter-md bg-surface flex items-center justify-between gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <div class="w-10 h-10 rounded-md bg-primary flex items-center justify-center shrink-0">
+          <span class="material-symbols-outlined text-[22px] text-on-primary" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">shield</span>
+        </div>
+        <span data-design-text-token="headline-md" class="font-headline text-headline-md text-primary tracking-tight">Kavach</span>
+      </div>
+
+      <!-- Language Toggle Pill: EN | ಕನ್ನಡ -->
+      <div role="group" aria-label="Language selector" class="inline-flex items-center bg-surface-container border border-outline-variant rounded-full p-gutter-xs">
+        <button id="lang-en" type="button" aria-pressed="true" onclick="setLanguage(&#39;en&#39;)" class="min-h-[40px] px-gutter-md rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span data-design-text-token="label-md">EN</span>
+        </button>
+        <button id="lang-kn" type="button" aria-pressed="false" onclick="setLanguage(&#39;kn&#39;)" class="min-h-[40px] px-gutter-md rounded-full bg-surface-container text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span data-design-text-token="label-md">ಕನ್ನಡ</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 px-page-margin flex flex-col gap-section">
+
+      <!-- 2. Compact Business-Profile Strip -->
+      <section aria-label="Business profile">
+        <div class="relative">
+          <button id="profile-pill-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" aria-expanded="false" aria-controls="profile-menu" onclick="toggleProfileMenu()" class="w-full min-h-[48px] px-gutter-lg py-gutter-sm rounded-full bg-surface-container border border-outline-variant flex items-center justify-between gap-gutter-sm text-left transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="flex items-center gap-gutter-sm min-w-0">
+              <span class="material-symbols-outlined text-[20px] text-primary shrink-0" aria-hidden="true">verified_user</span>
+              <span id="profile-label" data-design-text-token="label-md" class="font-label text-label-md text-on-surface">Profile: Udyam Micro Unit ▾</span>
+            </span>
+          </button>
+
+          <!-- Progressive disclosure dropdown for profile switching -->
+          <div id="profile-menu" hidden class="mt-gutter-sm bg-surface-container border border-outline-variant rounded-lg p-gutter-sm flex flex-col gap-gutter-xs">
+            <button type="button" onclick="selectProfile(&#39;Udyam Micro Unit&#39;)" class="w-full min-h-[48px] px-gutter-md py-gutter-sm rounded-md bg-primary-container text-on-primary-container flex items-center justify-between text-left">
+              <span data-design-text-token="label-md" class="font-label text-label-md">Udyam Micro Unit</span>
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">check</span>
+            </button>
+            <button type="button" onclick="selectProfile(&#39;Unregistered Shop / Sole Trader&#39;)" class="w-full min-h-[48px] px-gutter-md py-gutter-sm rounded-md bg-surface-container text-on-surface flex items-center justify-between text-left hover:bg-surface-container-low">
+              <span data-design-text-token="label-md" class="font-label text-label-md">Unregistered Shop / Sole Trader</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Primary Section: Check Before You Sign -->
+      <section aria-labelledby="primary-section-heading" class="flex flex-col gap-gutter-md">
+        <h1 id="primary-section-heading" data-component-id="typography-display" data-component-type="typography" data-component-variant="headline" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface text-balance">Check Before You Sign</h1>
+
+        <div class="grid grid-cols-1 gap-gutter-md">
+          <!-- Card 1: Shop Rental Agreement -->
+          <a href="#scan-rental" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block w-full min-h-[96px] bg-surface-container border border-outline-variant rounded-lg p-gutter-lg transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-12 h-12 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[26px]" aria-hidden="true">storefront</span>
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-gutter-sm mb-gutter-xs">
+                  <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Shop Rental Agreement</h2>
+                  <span class="material-symbols-outlined text-[22px] text-primary shrink-0" aria-hidden="true">chevron_right</span>
+                </div>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+                  Check 11-month lease traps, hidden costs &amp; missing clauses
+                </p>
+              </div>
+            </div>
+          </a>
+
+          <!-- Card 2: Supplier Quote / PO -->
+          <a href="#scan-supplier" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block w-full min-h-[96px] bg-surface-container border border-outline-variant rounded-lg p-gutter-lg transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <div class="flex items-start gap-gutter-md">
+              <div class="w-12 h-12 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-[26px]" aria-hidden="true">receipt_long</span>
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between gap-gutter-sm mb-gutter-xs">
+                  <h2 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Supplier Quote / PO</h2>
+                  <span class="material-symbols-outlined text-[22px] text-primary shrink-0" aria-hidden="true">chevron_right</span>
+                </div>
+                <p data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant text-pretty">
+                  Check GST traps, payment timelines &amp; unit cost
+                </p>
+              </div>
+            </div>
+          </a>
+        </div>
+      </section>
+
+      <!-- 4. Secondary Section: Recent Scans -->
+      <section aria-labelledby="recent-scans-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-sm">
+          <h2 id="recent-scans-heading" data-design-text-token="title-lg" class="font-headline text-title-lg text-on-surface">Recent Scans</h2>
+          <span class="inline-flex items-center gap-gutter-xs text-on-surface-variant">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">cloud_done</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Saved</span>
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-gutter-md">
+          <!-- Recent Scan 1: Jayanagar Bakery Shop Lease (Red critical risk badge) -->
+          <a href="#scan-jayanagar-bakery" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block w-full bg-surface-container border border-outline-variant rounded-lg p-gutter-lg transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <div class="flex items-start justify-between gap-gutter-sm mb-gutter-sm">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Jayanagar Bakery Shop Lease</h3>
+              <span class="material-symbols-outlined text-[20px] text-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-error-container text-on-error-container font-label text-label-sm">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">error</span>
+                <span data-design-text-token="label-sm">2 Walk-Away Traps · 3 Missing</span>
+              </span>
+              <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface tabular-nums">₹34,200/mo true cost</span>
+            </div>
+          </a>
+
+          <!-- Recent Scan 2: Sri Lakshmi Packaging Quote (Amber warning badge) -->
+          <a href="#scan-sri-lakshmi" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block w-full bg-surface-container border border-outline-variant rounded-lg p-gutter-lg transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <div class="flex items-start justify-between gap-gutter-sm mb-gutter-sm">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Sri Lakshmi Packaging Quote</h3>
+              <span class="material-symbols-outlined text-[20px] text-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span data-component-id="badge-warning" data-component-type="badge" data-component-variant="warning" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-sm">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">warning</span>
+                <span data-design-text-token="label-sm">1 Payment Trap (Net 90)</span>
+              </span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Today</span>
+            </div>
+          </a>
+
+          <!-- Recent Scan 3: Indiranagar Tailoring Unit (Green safe badge) -->
+          <a href="#scan-indiranagar-tailoring" data-component-id="card-interactive" data-component-type="card" data-component-variant="interactive" class="block w-full bg-surface-container border border-outline-variant rounded-lg p-gutter-lg transition-colors duration-state-change ease-state-change hover:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <div class="flex items-start justify-between gap-gutter-sm mb-gutter-sm">
+              <h3 data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Indiranagar Tailoring Unit</h3>
+              <span class="material-symbols-outlined text-[20px] text-on-surface-variant shrink-0" aria-hidden="true">chevron_right</span>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-gutter-sm">
+              <span data-component-id="badge-success" data-component-type="badge" data-component-variant="success" role="status" class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-safe-container text-on-safe-container font-label text-label-sm">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">check_circle</span>
+                <span data-design-text-token="label-sm">Safe to Negotiate</span>
+              </span>
+              <span data-design-text-token="body-md" class="font-body text-body-md text-on-surface-variant">Yesterday</span>
+            </div>
+          </a>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- 5. Minimal Bottom Navigation Bar (3 Tabs: Home, Elevated Scan, History) -->
+    <nav aria-label="Primary navigation" class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-[393px] bg-surface-container border-t border-outline-variant px-gutter-lg py-gutter-sm z-20">
+      <div class="grid grid-cols-3 items-end">
+        <!-- Home Tab (Active) -->
+        <a href="#home" aria-current="page" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md">
+          <span class="material-symbols-outlined text-[24px]" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">home</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Home</span>
+        </a>
+
+        <!-- Scan Tab (Elevated Center Button) -->
+        <div class="flex flex-col items-center justify-end">
+          <a href="#scan" aria-label="Scan document" class="-mt-6 w-14 h-14 rounded-full bg-primary text-on-primary border-4 border-surface-container flex items-center justify-center transition-colors duration-state-change ease-state-change hover:bg-on-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <span class="material-symbols-outlined text-[26px]" aria-hidden="true">document_scanner</span>
+          </a>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-primary mt-gutter-xs">Scan</span>
+        </div>
+
+        <!-- History Tab -->
+        <a href="#history" class="min-h-[48px] flex flex-col items-center justify-center gap-gutter-xs text-on-surface-variant hover:text-on-surface transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-md">
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">history</span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">History</span>
+        </a>
+      </div>
+    </nav>
+
+  </div>
+
+  <script>
+    function setLanguage(lang) {
+      var enBtn = document.getElementById('lang-en');
+      var knBtn = document.getElementById('lang-kn');
+      if (lang === 'en') {
+        enBtn.setAttribute('aria-pressed', 'true');
+        knBtn.setAttribute('aria-pressed', 'false');
+        enBtn.className = 'min-h-[40px] px-gutter-md rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+        knBtn.className = 'min-h-[40px] px-gutter-md rounded-full bg-surface-container text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+      } else {
+        enBtn.setAttribute('aria-pressed', 'false');
+        knBtn.setAttribute('aria-pressed', 'true');
+        knBtn.className = 'min-h-[40px] px-gutter-md rounded-full bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+        enBtn.className = 'min-h-[40px] px-gutter-md rounded-full bg-surface-container text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+      }
+    }
+
+    function toggleProfileMenu() {
+      var btn = document.getElementById('profile-pill-btn');
+      var menu = document.getElementById('profile-menu');
+      var isHidden = menu.hasAttribute('hidden');
+      if (isHidden) {
+        menu.removeAttribute('hidden');
+        btn.setAttribute('aria-expanded', 'true');
+      } else {
+        menu.setAttribute('hidden', '');
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+
+    function selectProfile(name) {
+      var label = document.getElementById('profile-label');
+      label.textContent = 'Profile: ' + name + ' ▾';
+      toggleProfileMenu();
+    }
+  </script>
+
+
+</body></html>

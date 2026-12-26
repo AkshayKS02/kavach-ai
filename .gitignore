@@ -1,0 +1,28 @@
+# Secrets & local environment
+.env
+backend/.env
+mobile/.env
+*.local
+
+# Orchestration / agent local state
+.agtx/
+.ralph/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.db
+*.sqlite3
+
+# Node / Expo
+node_modules/
+.expo/
+dist/
+web-build/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
