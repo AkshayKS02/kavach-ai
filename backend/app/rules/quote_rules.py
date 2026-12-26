@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from app.rules.cashflow import calculate_quote_cost_breakdown
+from app.rules.cashflow import calculate_quote_cashflow
+from app.rules.formatting import format_inr
 from app.rules.models import (
     CounterpartyRole,
     EnterpriseActivity,
@@ -85,6 +86,11 @@ def _classify_supplier_eligibility(
                 "needs_review",
                 "supplier profile conflicts with unregistered status extracted from document",
             )
+        if extraction.supplier_udyam_registered is None:
+            return (
+                "needs_review",
+                "supplier Udyam registration is not confirmed from this document",
+            )
         if extraction.supplier_enterprise_tier in (
             EnterpriseTier.MEDIUM,
             EnterpriseTier.UNREGISTERED,
@@ -92,6 +98,18 @@ def _classify_supplier_eligibility(
             return (
                 "needs_review",
                 "supplier profile conflicts with tier extracted from document",
+            )
+        if (
+            business_profile == BusinessProfile.UDYAM_MICRO
+            and extraction.supplier_enterprise_tier == EnterpriseTier.SMALL
+        ) or (
+            business_profile == BusinessProfile.UDYAM_SMALL
+            and extraction.supplier_enterprise_tier == EnterpriseTier.MICRO
+        ):
+            return (
+                "needs_review",
+                f"selected profile '{business_profile.value}' conflicts with extracted tier "
+                f"'{extraction.supplier_enterprise_tier.value}'",
             )
         if extraction.supplier_activity_type in (
             EnterpriseActivity.MANUFACTURER,
@@ -116,6 +134,15 @@ def _classify_supplier_eligibility(
         return (
             "needs_review",
             "document shows conflicting Udyam registration (registered=true but tier=unregistered)",
+        )
+    if (
+        extraction.supplier_udyam_registered is False
+        and extraction.supplier_enterprise_tier in (EnterpriseTier.MICRO, EnterpriseTier.SMALL)
+    ):
+        return (
+            "needs_review",
+            "document shows conflicting Udyam registration "
+            f"(registered=false but tier={extraction.supplier_enterprise_tier.value})",
         )
     if extraction.supplier_udyam_registered is False:
         return (
@@ -162,7 +189,8 @@ def evaluate_supplier_quote(
     business_profile: BusinessProfile,
 ) -> tuple[list[Finding], CostBreakdown]:
     """Evaluate a B2B supplier quote or PO deterministically."""
-    cost_breakdown = calculate_quote_cost_breakdown(extraction)
+    quote_cashflow = calculate_quote_cashflow(extraction)
+    cost_breakdown = quote_cashflow.breakdown
     findings: list[Finding] = []
 
     eligibility, eligibility_reason = _classify_supplier_eligibility(extraction, business_profile)
@@ -606,6 +634,44 @@ def evaluate_supplier_quote(
             )
         )
 
+    if extraction.gst_treatment == GstTreatment.EXCLUSIVE and extraction.gst_rate is None:
+        g_page, g_quote, g_bbox, g_hw = _span_fields(extraction, "gst", "price", "total")
+        findings.append(
+            Finding(
+                id="quote-exclusive-gst-rate-missing",
+                category=FindingCategory.MISSING_CLAUSE,
+                is_omission=True,
+                title_en="GST Extra — Rate Not Stated",
+                title_kn="GST ಪ್ರತ್ಯೇಕ — ದರ ತಿಳಿಸಿಲ್ಲ",
+                summary_en="Quote states GST is extra but omits the exact GST % slab.",
+                summary_kn="GST ಪ್ರತ್ಯೇಕ ಎಂದು ತಿಳಿಸಲಾಗಿದೆ, ಆದರೆ ಎಷ್ಟು % GST ಎಂದು ನಮೂದಿಸಿಲ್ಲ.",
+                explanation_en=(
+                    "Kavach did not assume an 18% GST rate in the confirmed quote total because "
+                    "Indian B2B GST slabs vary (5%, 12%, 18%, 28%). Confirm the HSN/SAC code and "
+                    "exact GST percentage in writing before placing the order."
+                ),
+                explanation_kn=(
+                    "ಭಾರತೀಯ B2B GST ದರಗಳು (5%, 12%, 18%, 28%) ಬೇರೆ ಬೇರೆಯಾಗಿರುವುದರಿಂದ ಕವಚ್ "
+                    "ಸ್ವಯಂಪ್ರೇರಿತವಾಗಿ 18% GST ಸೇರಿಸಿಲ್ಲ. ಆರ್ಡರ್ ನೀಡುವ ಮೊದಲು ನಿಖರ GST ದರವನ್ನು "
+                    "ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ."
+                ),
+                page_number=g_page,
+                verbatim_quote=g_quote,
+                bbox=g_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, please share the exact GST % and HSN/SAC code for these items so "
+                    "I can confirm the final landed cost before placing the PO."
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, ಅಂತಿಮ ಮೊತ್ತವನ್ನು ದೃಢಪಡಿಸಲು ದಯವಿಟ್ಟು ಈ ವಸ್ತುಗಳ ನಿಖರ GST % ಮತ್ತು "
+                    "HSN/SAC ಕೋಡ್ ತಿಳಿಸಬಹುದೇ?"
+                ),
+                is_handwritten_override=g_hw,
+                needs_human_review=True,
+            )
+        )
+
     if extraction.damaged_return_window_days is None:
         r_page, r_quote, r_bbox, r_hw = _span_fields(extraction, "returns", "damaged_lot", "warranty")
         findings.append(
@@ -763,21 +829,86 @@ def evaluate_supplier_quote(
                     is_handwritten_override=a_hw,
                 )
             )
+        elif extraction.is_advance_non_refundable is None:
+            sla = extraction.delivery_sla_days
+            findings.append(
+                Finding(
+                    id="quote-high-advance-refundability-unclear",
+                    category=FindingCategory.NEGOTIATE,
+                    is_omission=False,
+                    title_en=f"Confirm Refund Terms for {adv_str}% Advance",
+                    title_kn=f"{adv_str}% ಮುಂಗಡದ ಮರುಪಾವತಿ ನಿಯಮ ದೃಢಪಡಿಸಿ",
+                    summary_en=(
+                        f"Requests {adv_str}% advance (SLA: {sla} days) without stating "
+                        "whether it is refundable on delay or defect."
+                    ),
+                    summary_kn=(
+                        f"{sla} ದಿನಗಳ ಡೆಲಿವರಿ ಅವಧಿಯೊಂದಿಗೆ {adv_str}% ಮುಂಗಡ ಕೇಳಲಾಗಿದೆ; "
+                        "ಮರುಪಾವತಿ ನಿಯಮ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ."
+                    ),
+                    explanation_en=(
+                        f"A {sla}-day delivery timeline is noted, but the quote does not state "
+                        f"whether your {adv_str}% advance is refundable if delivery slips or "
+                        "goods fail inspection. Confirm refund terms in writing before paying."
+                    ),
+                    explanation_kn=(
+                        f"{sla} ದಿನಗಳ ಡೆಲಿವರಿ ಅವಧಿ ಇದ್ದರೂ, ವಿಳಂಬ ಅಥವಾ ಗುಣಮಟ್ಟದ ದೋಷವಿದ್ದಲ್ಲಿ "
+                        f"{adv_str}% ಮುಂಗಡ ಹಣ ಮರುಪಾವತಿಯಾಗುತ್ತದೆಯೇ ಎಂಬುದು ತಿಳಿಸಿಲ್ಲ. ಪಾವತಿಸುವ ಮೊದಲು "
+                        "ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ."
+                    ),
+                    page_number=a_page,
+                    verbatim_quote=a_quote,
+                    bbox=a_bbox,
+                    statutory_ref=None,
+                    counter_offer_en=(
+                        f"Sir, before paying the {adv_str}% advance, could we add one line "
+                        f"confirming it is refundable if delivery is delayed past {sla} days "
+                        "or goods arrive defective?"
+                    ),
+                    counter_offer_kn=(
+                        f"ಸರ್, {adv_str}% ಮುಂಗಡ ಪಾವತಿಸುವ ಮೊದಲು {sla} ದಿನ ಮೀರಿದರೆ ಅಥವಾ ಸರಕು "
+                        "ದೋಷಪೂರಿತವಾಗಿದ್ದರೆ ಮುಂಗಡ ಮರುಪಾವತಿ ಎಂದು ಒಂದು ಸಾಲು ಸೇರಿಸಬಹುದೇ?"
+                    ),
+                    is_handwritten_override=a_hw,
+                    needs_human_review=True,
+                )
+            )
 
     # ------------------------------------------------------------------
     # 3. Handwritten Numeric Override Traceability Notice
     # ------------------------------------------------------------------
-    overridden_fields: list[str] = []
-    for field_name in ("quoted_amount", "freight_or_packing_fee"):
-        _, was_overridden = extraction.effective_amount(field_name)
-        if was_overridden:
-            overridden_fields.append(field_name)
+    if quote_cashflow.applied_handwritten_overrides:
+        override_evidence_keys: list[str] = []
+        evidence_key_map = {
+            "quoted_amount": ("quoted_amount", "price", "total"),
+            "freight_or_packing_fee": ("freight_or_packing_fee", "freight", "packing"),
+        }
+        for field_name in quote_cashflow.applied_handwritten_overrides:
+            override_evidence_keys.extend(evidence_key_map.get(field_name, (field_name,)))
+        override_evidence_keys.extend(("price", "total"))
 
-    if overridden_fields:
-        fields_list = ", ".join(overridden_fields)
-        hw_page, hw_quote, hw_bbox, _ = _span_fields(
-            extraction, *overridden_fields, "price", "total"
-        )
+        fields_list = ", ".join(quote_cashflow.applied_handwritten_overrides)
+        hw_page, hw_quote, hw_bbox, _ = _span_fields(extraction, *override_evidence_keys)
+        delta_note_en = ""
+        delta_note_kn = ""
+        if quote_cashflow.handwritten_base_delta < 0:
+            delta_abs = format_inr(abs(quote_cashflow.handwritten_base_delta))
+            delta_note_en = (
+                f" This edit lowers the quoted base by ₹{delta_abs} below the printed figure "
+                f"(printed ₹{format_inr(quote_cashflow.breakdown.printed_monthly_cost)})."
+            )
+            delta_note_kn = (
+                f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಮೊತ್ತವನ್ನು ಮುದ್ರಿತ ಮೊತ್ತಕ್ಕಿಂತ ₹{delta_abs} ಕಡಿಮೆ ಮಾಡುತ್ತದೆ."
+            )
+        elif quote_cashflow.handwritten_base_delta > 0:
+            delta_abs = format_inr(quote_cashflow.handwritten_base_delta)
+            delta_note_en = (
+                f" This edit adds ₹{delta_abs} above the printed base "
+                f"(printed ₹{format_inr(quote_cashflow.breakdown.printed_monthly_cost)})."
+            )
+            delta_note_kn = (
+                f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಮೊತ್ತಕ್ಕೆ ₹{delta_abs} ಹೆಚ್ಚುವರಿ ಮೊತ್ತವನ್ನು ಸೇರಿಸುತ್ತದೆ."
+            )
         findings.append(
             Finding(
                 id="quote-handwritten-override",
@@ -788,13 +919,14 @@ def evaluate_supplier_quote(
                 summary_en=f"Manual edit overrides printed quote text for: {fields_list}.",
                 summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_list}.",
                 explanation_en=(
-                    f"Handwritten changes were used for {fields_list} in the quote total. "
-                    "Ask the supplier to countersign and date next to every handwritten edit "
-                    "before sending an advance or confirming the order."
+                    f"Handwritten changes were used for {fields_list} in the quote total."
+                    f"{delta_note_en} Ask the supplier to countersign and date next to every "
+                    "handwritten edit before sending an advance or confirming the order."
                 ),
                 explanation_kn=(
-                    f"ಒಟ್ಟು ಮೊತ್ತದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ. "
-                    "ಮುಂಗಡ ಹಣ ಕಳುಹಿಸುವ ಮೊದಲು ಪ್ರತಿ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ ಪೂರೈಕೆದಾರರ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಪಡೆಯಿರಿ."
+                    f"ಒಟ್ಟು ಮೊತ್ತದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
+                    f"{delta_note_kn} ಮುಂಗಡ ಹಣ ಕಳುಹಿಸುವ ಮೊದಲು ಪ್ರತಿ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ "
+                    "ಪೂರೈಕೆದಾರರ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಪಡೆಯಿರಿ."
                 ),
                 page_number=hw_page,
                 verbatim_quote=hw_quote,

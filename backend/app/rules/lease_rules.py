@@ -286,10 +286,38 @@ def evaluate_lease(
     # 2. Handwritten Numeric Override Traceability Notice
     # ------------------------------------------------------------------
     if cashflow.applied_handwritten_overrides:
+        override_evidence_keys: list[str] = []
+        evidence_key_map = {
+            "base_monthly_rent": ("base_monthly_rent", "rent"),
+            "cam_monthly": ("cam_monthly", "cam", "maintenance"),
+            "security_deposit": ("security_deposit", "deposit"),
+        }
+        for field_name in cashflow.applied_handwritten_overrides:
+            override_evidence_keys.extend(evidence_key_map.get(field_name, (field_name,)))
+        override_evidence_keys.extend(("rent", "deposit"))
+
         fields_list = ", ".join(cashflow.applied_handwritten_overrides)
-        page, quote, bbox, _ = _span_fields(
-            extraction, *cashflow.applied_handwritten_overrides, "rent", "deposit"
-        )
+        page, quote, bbox, _ = _span_fields(extraction, *override_evidence_keys)
+        delta_note_en = ""
+        delta_note_kn = ""
+        if cashflow.handwritten_rent_delta < 0:
+            delta_abs = format_inr(abs(cashflow.handwritten_rent_delta))
+            delta_note_en = (
+                f" This edit lowers base rent by ₹{delta_abs} below the printed figure "
+                f"(printed ₹{format_inr(cashflow.breakdown.printed_monthly_cost)})."
+            )
+            delta_note_kn = (
+                f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಬಾಡಿಗೆಯನ್ನು ಮುದ್ರಿತ ಮೊತ್ತಕ್ಕಿಂತ ₹{delta_abs} ಕಡಿಮೆ ಮಾಡುತ್ತದೆ."
+            )
+        elif cashflow.handwritten_rent_delta > 0:
+            delta_abs = format_inr(cashflow.handwritten_rent_delta)
+            delta_note_en = (
+                f" This edit adds ₹{delta_abs} above the printed base rent "
+                f"(printed ₹{format_inr(cashflow.breakdown.printed_monthly_cost)})."
+            )
+            delta_note_kn = (
+                f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಬಾಡಿಗೆಗೆ ₹{delta_abs} ಹೆಚ್ಚುವರಿ ಮೊತ್ತವನ್ನು ಸೇರಿಸುತ್ತದೆ."
+            )
         findings.append(
             Finding(
                 id="lease-handwritten-override",
@@ -300,13 +328,14 @@ def evaluate_lease(
                 summary_en=f"Manual edit overrides printed text for: {fields_list}.",
                 summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_list}.",
                 explanation_en=(
-                    f"Handwritten changes were used for {fields_list} in the cost calculation. "
-                    "Make sure both you and the landlord sign initials and date next to every "
-                    "handwritten edit before signing."
+                    f"Handwritten changes were used for {fields_list} in the cost calculation."
+                    f"{delta_note_en} Make sure both you and the landlord sign initials and date "
+                    "next to every handwritten edit before signing."
                 ),
                 explanation_kn=(
-                    f"ವೆಚ್ಚದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ. "
-                    "ಸಹಿ ಮಾಡುವ ಮೊದಲು ಪ್ರತಿ ಕೈಬರಹದ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ ಇಬ್ಬರೂ ಸಣ್ಣ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಹಾಕಿ."
+                    f"ವೆಚ್ಚದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
+                    f"{delta_note_kn} ಸಹಿ ಮಾಡುವ ಮೊದಲು ಪ್ರತಿ ಕೈಬರಹದ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ ಇಬ್ಬರೂ "
+                    "ಸಣ್ಣ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಹಾಕಿ."
                 ),
                 page_number=page,
                 verbatim_quote=quote,

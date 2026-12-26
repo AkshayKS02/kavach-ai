@@ -190,7 +190,13 @@ class ScanSummary(BaseModel):
 
     @classmethod
     def from_report(cls, report: ScanReport) -> "ScanSummary":
-        """Derive summary counts and status badge deterministically from a ScanReport."""
+        """Derive summary counts and status badge deterministically from a ScanReport.
+
+        Canonical status_badge policy:
+        - `walk_away_count >= 1` -> `critical`
+        - else `missing_count >= 1` or any `negotiate` finding -> `warning`
+        - else -> `safe`
+        """
         walk_away_count = sum(
             1 for f in report.findings if f.category == FindingCategory.WALK_AWAY_TRAP
         )

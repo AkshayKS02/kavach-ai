@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from app.rules.cashflow import (
     calculate_lease_cashflow,
+    calculate_quote_cashflow,
     calculate_quote_cost_breakdown,
 )
 from app.rules.formatting import format_inr
@@ -217,10 +218,18 @@ def test_lease_cashflow_applies_handwritten_overrides() -> None:
         handwritten_overrides={"base_monthly_rent": 28000, "security_deposit": 300000},
     )
     res = calculate_lease_cashflow(lease)
+    assert res.printed_base_rent == 25000
     assert res.effective_base_rent == 28000
+    assert res.handwritten_rent_delta == 3000
     assert res.effective_security_deposit == 300000
     assert res.deposit_opportunity_cost_monthly == 3000
+    assert res.breakdown.printed_monthly_cost == 25000
     assert res.breakdown.true_monthly_cost == 33000
+    assert (
+        res.breakdown.printed_monthly_cost + sum(a.amount for a in res.breakdown.add_ons)
+        == res.breakdown.true_monthly_cost
+    )
+    assert any("handwritten rent override" in a.label for a in res.breakdown.add_ons)
     assert set(res.applied_handwritten_overrides) == {"base_monthly_rent", "security_deposit"}
 
 
@@ -588,14 +597,224 @@ def test_review_regressions_override_keys_contradictory_udyam_and_non_qualifying
     assert nq_missing.statutory_ref is None
     assert nq_missing.needs_human_review is False
 
-    # Handwritten price edit on quote emits traceability finding
+    # Handwritten price edit on quote preserves pre-override printed base and emits finding
     hw_quote = _clean_quote(
         quoted_amount=100000,
         handwritten_overrides={"quoted_amount": 115000},
     )
     hw_findings, hw_cb = evaluate_supplier_quote(hw_quote, BusinessProfile.UDYAM_MICRO)
-    assert hw_cb.printed_monthly_cost == 115000
+    assert hw_cb.printed_monthly_cost == 100000
+    assert hw_cb.true_monthly_cost == 115000
+    assert (
+        hw_cb.printed_monthly_cost + sum(a.amount for a in hw_cb.add_ons)
+        == hw_cb.true_monthly_cost
+    )
+    assert any("handwritten quote override" in a.label for a in hw_cb.add_ons)
     hw_f = next(f for f in hw_findings if f.id == "quote-handwritten-override")
     assert hw_f.category == FindingCategory.NEGOTIATE
     assert hw_f.is_handwritten_override is True
     assert hw_f.needs_human_review is True
+
+
+def test_wave1_audit_remediations() -> None:
+    # 1. Exclusive GST without rate on supplier quote must NOT silently inject 18%
+    excl_no_rate = _clean_quote(
+        quoted_amount=42000,
+        gst_treatment=GstTreatment.EXCLUSIVE,
+        gst_rate=None,
+    )
+    qcf = calculate_quote_cashflow(excl_no_rate)
+    assert qcf.gst_amount == 0
+    assert qcf.gst_rate is None
+    assert qcf.breakdown.true_monthly_cost == 42000
+    assert calculate_quote_cost_breakdown(excl_no_rate).true_monthly_cost == 42000
+    assert any("exclusive" in u.lower() and "vary" in u.lower() for u in qcf.unknowns)
+
+    excl_findings, excl_cb = evaluate_supplier_quote(excl_no_rate, BusinessProfile.UDYAM_MICRO)
+    assert excl_cb.true_monthly_cost == 42000
+    gst_rate_f = next(f for f in excl_findings if f.id == "quote-exclusive-gst-rate-missing")
+    assert gst_rate_f.category == FindingCategory.MISSING_CLAUSE
+    assert gst_rate_f.is_omission is True
+    assert gst_rate_f.needs_human_review is True
+
+    # 2. Downward handwritten overrides preserve printed base and track signed delta
+    down_lease = LeaseExtraction(
+        base_monthly_rent=25000,
+        cam_monthly=1000,
+        security_deposit=120000,
+        gst_treatment=GstTreatment.INCLUSIVE,
+        handwritten_overrides={"base_monthly_rent": 22000},
+    )
+    dl_findings, dl_cf = evaluate_lease(down_lease, BusinessProfile.UDYAM_MICRO)
+    assert dl_cf.breakdown.printed_monthly_cost == 25000
+    assert dl_cf.effective_base_rent == 22000
+    assert dl_cf.handwritten_rent_delta == -3000
+    assert all(a.amount >= 0 for a in dl_cf.breakdown.add_ons)
+    assert dl_cf.breakdown.true_monthly_cost == 22000 + 1000 + 1200
+    assert any("reduces base rent" in u.lower() for u in dl_cf.unknowns)
+    dl_hw = next(f for f in dl_findings if f.id == "lease-handwritten-override")
+    assert "lowers base rent by ₹3,000" in dl_hw.explanation_en
+
+    down_quote = _clean_quote(
+        quoted_amount=50000,
+        handwritten_overrides={"quoted_amount": 45000},
+    )
+    dq_cf = calculate_quote_cashflow(down_quote)
+    assert dq_cf.breakdown.printed_monthly_cost == 50000
+    assert dq_cf.handwritten_base_delta == -5000
+    assert all(a.amount >= 0 for a in dq_cf.breakdown.add_ons)
+    assert dq_cf.breakdown.true_monthly_cost == 45000
+
+    # 3. BUYER mirror contradiction: registered=False with MICRO/SMALL -> needs_review
+    for tier in (EnterpriseTier.MICRO, EnterpriseTier.SMALL):
+        mirror = _clean_quote(
+            payment_days=90,
+            supplier_udyam_registered=False,
+            supplier_enterprise_tier=tier,
+        )
+        m_findings, _ = evaluate_supplier_quote(mirror, BusinessProfile.UDYAM_MICRO)
+        m_net = next(f for f in m_findings if f.id == "quote-payment-over-45-review")
+        assert m_net.needs_human_review is True
+        assert "conflicting" in m_net.explanation_en.lower()
+
+    # 4. SUPPLIER role requires verified registration and matching tier
+    sup_unverified = _clean_quote(
+        payment_days=90,
+        user_role=CounterpartyRole.SUPPLIER,
+        supplier_udyam_registered=None,
+        supplier_enterprise_tier=EnterpriseTier.MICRO,
+    )
+    su_findings, _ = evaluate_supplier_quote(sup_unverified, BusinessProfile.UDYAM_MICRO)
+    assert any(
+        f.id == "quote-payment-over-45-review" and f.needs_human_review is True
+        for f in su_findings
+    )
+
+    sup_tier_conflict = _clean_quote(
+        payment_days=90,
+        user_role=CounterpartyRole.SUPPLIER,
+        supplier_udyam_registered=True,
+        supplier_enterprise_tier=EnterpriseTier.SMALL,
+    )
+    sc_findings, _ = evaluate_supplier_quote(sup_tier_conflict, BusinessProfile.UDYAM_MICRO)
+    sc_net = next(f for f in sc_findings if f.id == "quote-payment-over-45-review")
+    assert sc_net.needs_human_review is True
+    assert "conflicts" in sc_net.explanation_en.lower()
+
+    sup_confirmed = _clean_quote(
+        payment_days=90,
+        user_role=CounterpartyRole.SUPPLIER,
+        supplier_udyam_registered=True,
+        supplier_enterprise_tier=EnterpriseTier.MICRO,
+        supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+    )
+    s_ok_findings, _ = evaluate_supplier_quote(sup_confirmed, BusinessProfile.UDYAM_MICRO)
+    assert any(f.id == "quote-payment-over-45-days" for f in s_ok_findings)
+
+    # 5. >50% advance with unknown refundability and present SLA -> qualified review finding
+    unknown_refund = _clean_quote(
+        advance_pct=90,
+        is_advance_non_refundable=None,
+        delivery_sla_days=10,
+    )
+    ur_findings, _ = evaluate_supplier_quote(unknown_refund, BusinessProfile.UDYAM_MICRO)
+    ur_f = next(f for f in ur_findings if f.id == "quote-high-advance-refundability-unclear")
+    assert ur_f.category == FindingCategory.NEGOTIATE
+    assert ur_f.needs_human_review is True
+    assert "non-refundable" not in ur_f.title_en.lower()
+    assert "non-refundable" not in ur_f.explanation_en.lower()
+
+    # 6. Evidence key resolution for cam_monthly and freight_or_packing_fee overrides
+    cam_lease = _compliant_lease().model_copy(
+        update={
+            "handwritten_overrides": {"cam_monthly": 4000},
+            "evidence": {
+                "cam": EvidenceSpan(
+                    page_number=2,
+                    verbatim_quote="CAM Rs. 4,000/-",
+                    bbox=[400, 100, 460, 600],
+                    is_handwritten_override=True,
+                ),
+                "rent": EvidenceSpan(
+                    page_number=1,
+                    verbatim_quote="Rent Rs. 25,000/-",
+                    bbox=[100, 100, 160, 600],
+                ),
+            },
+        }
+    )
+    cam_findings, _ = evaluate_lease(cam_lease, BusinessProfile.UDYAM_MICRO)
+    cam_hw = next(f for f in cam_findings if f.id == "lease-handwritten-override")
+    assert cam_hw.page_number == 2
+    assert cam_hw.verbatim_quote == "CAM Rs. 4,000/-"
+
+    freight_quote = _clean_quote(
+        freight_or_packing_fee=1500,
+        handwritten_overrides={"freight_or_packing_fee": 2500},
+        evidence={
+            "freight": EvidenceSpan(
+                page_number=3,
+                verbatim_quote="Freight Rs. 2,500/-",
+                bbox=[500, 120, 560, 700],
+                is_handwritten_override=True,
+            ),
+            "price": EvidenceSpan(
+                page_number=1,
+                verbatim_quote="Total Rs. 1,00,000/-",
+                bbox=[100, 100, 160, 600],
+            ),
+        },
+    )
+    fr_findings, _ = evaluate_supplier_quote(freight_quote, BusinessProfile.UDYAM_MICRO)
+    fr_hw = next(f for f in fr_findings if f.id == "quote-handwritten-override")
+    assert fr_hw.page_number == 3
+    assert fr_hw.verbatim_quote == "Freight Rs. 2,500/-"
+
+
+def test_canonical_status_badge_policy() -> None:
+    def _make_report(findings: list[Finding]) -> ScanReport:
+        return ScanReport(
+            id="scan-1",
+            device_id="dev-1",
+            title="Test Scan",
+            doc_type=DocType.SHOP_LEASE,
+            business_profile=BusinessProfile.UDYAM_MICRO,
+            created_at="2026-12-26T16:00:00Z",
+            audio_summary_text_en="summary",
+            audio_summary_text_kn="ಸಾರಾಂಶ",
+            cost_breakdown={"printed_monthly_cost": 10000, "true_monthly_cost": 10000},
+            findings=findings,
+        )
+
+    def _f(cat: FindingCategory, fid: str) -> Finding:
+        return Finding(
+            id=fid,
+            category=cat,
+            is_omission=(cat == FindingCategory.MISSING_CLAUSE),
+            title_en="t",
+            title_kn="ಕ",
+            summary_en="s",
+            summary_kn="ಸ",
+            explanation_en="e",
+            explanation_kn="ವಿ",
+            counter_offer_en="c",
+            counter_offer_kn="ಪ",
+        )
+
+    assert ScanSummary.from_report(_make_report([])).status_badge == StatusBadge.SAFE
+    assert (
+        ScanSummary.from_report(_make_report([_f(FindingCategory.NEGOTIATE, "n1")])).status_badge
+        == StatusBadge.WARNING
+    )
+    assert (
+        ScanSummary.from_report(
+            _make_report([_f(FindingCategory.MISSING_CLAUSE, "m1")])
+        ).status_badge
+        == StatusBadge.WARNING
+    )
+    assert (
+        ScanSummary.from_report(
+            _make_report([_f(FindingCategory.WALK_AWAY_TRAP, "w1")])
+        ).status_badge
+        == StatusBadge.CRITICAL
+    )

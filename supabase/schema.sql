@@ -90,6 +90,8 @@ create policy "scans_deny_direct_delete"
 --   1. `scan-images`
 --      - Stores photographed/compressed contract pages (JPEG/PNG/WebP).
 --      - Recommended limits: max 5 MB per file; MIME types image/jpeg, image/png, image/webp.
+--      - Note: `backend/app/legibility.py` accepts raw uploads up to `MAX_IMAGE_BYTES = 25 MiB`
+--        before mobile/server compression (e.g., max width 1600px JPEG 0.85) stores <= 5 MB here.
 --      - Object key convention: `{device_id}/{scan_id}/page-{page_number}.jpg`
 --      - Keep private because contracts contain PII, rent, and bank/PAN details;
 --        issue short-lived signed URLs from the backend when returning ScanReport.

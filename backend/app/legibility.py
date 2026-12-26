@@ -15,7 +15,7 @@ import numpy as np
 from app.schemas import LegibilityResponse, ProblemQuadrant
 
 
-MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MiB safeguard against oversized uploads
+MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MiB raw upload ceiling (compressed to <= 5 MB before Supabase Storage)
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,15 @@ def check_legibility(
     page_number: int = 1,
     config: Optional[LegibilityConfig] = None,
 ) -> LegibilityResponse:
-    """Evaluate blur and lighting across the full page and 4 quadrants."""
+    """Evaluate blur and lighting across the full page and 4 quadrants.
+
+    `blur_score` semantics:
+    - For `is_legible=True`, `problem_quadrant=full_page` blur, and exposure
+      failures (`underexposed`/`overexposed`), `blur_score` is the **full-frame**
+      Laplacian variance.
+    - When a single quadrant fails (`top_left`, `top_right`, `bottom_left`,
+      `bottom_right`), `blur_score` is the **worst quadrant's** Laplacian variance.
+    """
     if page_number < 1:
         raise ValueError("page_number must be >= 1")
 
