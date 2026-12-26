@@ -83,7 +83,7 @@ export function useKannadaAudio({
     try {
       if (hasRemoteAudioRef.current) {
         playerRef.current.pause();
-        void playerRef.current.seekTo(0);
+        void playerRef.current.seekTo(0).catch(() => {});
       }
     } catch {
       // Ignore native audio teardown edge cases on unmount.
@@ -98,7 +98,7 @@ export function useKannadaAudio({
 
   useEffect(() => {
     if (hasRemoteAudio && status.didJustFinish) {
-      void player.seekTo(0);
+      void player.seekTo(0).catch(() => {});
     }
   }, [hasRemoteAudio, player, status.didJustFinish]);
 
