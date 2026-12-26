@@ -1,0 +1,334 @@
+import type { BusinessProfile, DocType, Language } from '../types/api';
+
+export interface ProfileOption {
+  value: BusinessProfile;
+  labelEn: string;
+  labelKn: string;
+  shortEn: string;
+  shortKn: string;
+  helperEn: string;
+  helperKn: string;
+}
+
+export const PROFILE_OPTIONS: ProfileOption[] = [
+  {
+    value: 'udyam_micro',
+    labelEn: 'Udyam Micro Unit',
+    labelKn: 'ಉದ್ಯಮ್ ಸೂಕ್ಷ್ಮ ಘಟಕ',
+    shortEn: 'Udyam Micro',
+    shortKn: 'ಉದ್ಯಮ್ ಸೂಕ್ಷ್ಮ',
+    helperEn:
+      'Used as context for screening. Statutory checks depend on supplier role & registration too.',
+    helperKn:
+      'ಪರಿಶೀಲನೆಗೆ ಸಂದರ್ಭವಾಗಿ ಬಳಸಲಾಗುತ್ತದೆ. ಕಾನೂನು ಅನ್ವಯವು ಪೂರೈಕೆದಾರರ ನೋಂದಣಿಯ ಮೇಲೆಯೂ ಅವಲಂಬಿತವಾಗಿದೆ.',
+  },
+  {
+    value: 'udyam_small',
+    labelEn: 'Udyam Small Enterprise',
+    labelKn: 'ಉದ್ಯಮ್ ಸಣ್ಣ ಉದ್ಯಮ',
+    shortEn: 'Udyam Small',
+    shortKn: 'ಉದ್ಯಮ್ ಸಣ್ಣ',
+    helperEn:
+      'Helps frame payment-window and working-capital risk checks for your quotes and leases.',
+    helperKn:
+      'ನಿಮ್ಮ ಕೊಟೇಶನ್ ಮತ್ತು ಬಾಡಿಗೆ ಒಪ್ಪಂದಗಳ ಪಾವತಿ ಹಾಗೂ ಬಂಡವಾಳ ಅಪಾಯಗಳನ್ನು ಗುರುತಿಸಲು ಸಹಾಯ ಮಾಡುತ್ತದೆ.',
+  },
+  {
+    value: 'udyam_medium',
+    labelEn: 'Udyam Medium Enterprise',
+    labelKn: 'ಉದ್ಯಮ್ ಮಧ್ಯಮ ಉದ್ಯಮ',
+    shortEn: 'Udyam Medium',
+    shortKn: 'ಉದ್ಯಮ್ ಮಧ್ಯಮ',
+    helperEn:
+      'Note: Medium units are not qualifying Micro/Small suppliers under MSMED Sec 15.',
+    helperKn:
+      'ಗಮನಿಸಿ: ಮಧ್ಯಮ ಘಟಕಗಳು MSMED ಸೆಕ್ಷನ್ 15 ರಡಿ ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಪೂರೈಕೆದಾರರಾಗಿ ಅರ್ಹವಲ್ಲ.',
+  },
+  {
+    value: 'trader_unregistered',
+    labelEn: 'Unregistered Shop / Sole Trader',
+    labelKn: 'ನೋಂದಣಿಯಾಗದ ಅಂಗಡಿ / ವ್ಯಾಪಾರಿ',
+    shortEn: 'Unregistered Trader',
+    shortKn: 'ನೋಂದಣಿಯಾಗದ ವ್ಯಾಪಾರಿ',
+    helperEn:
+      'Pure traders / unregistered units are not treated as qualifying Micro/Small suppliers.',
+    helperKn:
+      'ಕೇವಲ ವ್ಯಾಪಾರಿಗಳು / ನೋಂದಣಿಯಾಗದ ಘಟಕಗಳನ್ನು ಅರ್ಹ ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಪೂರೈಕೆದಾರರಾಗಿ ಪರಿಗಣಿಸಲಾಗುವುದಿಲ್ಲ.',
+  },
+];
+
+export const STRINGS = {
+  en: {
+    brandName: 'Kavach',
+    languageLabel: 'Language selector',
+    profilePrefix: 'Profile',
+    profileSheetTitle: 'Select Business Profile',
+    profileSheetSubtitle:
+      'This sets context for risk flags. It is not a legal or tax determination.',
+    close: 'Close',
+    back: 'Back',
+    checkBeforeSign: 'Check Before You Sign',
+    shopLeaseTitle: 'Shop Rental Agreement',
+    shopLeaseSubtitle: 'Check 11-month lease traps, hidden costs & missing clauses',
+    supplierQuoteTitle: 'Supplier Quote / PO',
+    supplierQuoteSubtitle: 'Check GST traps, payment timelines & unit cost',
+    recentScans: 'Recent Scans',
+    saved: 'Saved',
+    navHome: 'Home',
+    navScan: 'Scan',
+    navHistory: 'History',
+    today: 'Today',
+    yesterday: 'Yesterday',
+    safeToNegotiate: 'Safe to Negotiate',
+    reviewSuggested: 'Review Suggested',
+    walkAwayTrapBadge: 'WALK-AWAY TRAP',
+    missingClauseBadge: 'MISSING CLAUSE',
+    negotiateBadge: 'NEGOTIATE',
+    handwrittenOverrideBadge: 'Handwritten Override',
+    caReviewBadge: 'CA Review Advised',
+    ruleEngineVerified: 'Rule Engine Verified',
+    commercialFlagDisclaimer:
+      'Commercial pre-signing risk flags only — not legal advice or a tax assessment.',
+
+    // Camera screen
+    docShortLease: 'Shop Lease',
+    docShortQuote: 'Supplier Quote',
+    pageOf: (page: number, total: number) => `Page ${page} of ${total}`,
+    blurryPill: 'Blurry',
+    toggleFlash: 'Toggle flash',
+    pageThumbA11y: (page: number, blurry: boolean) =>
+      `Page ${page}${blurry ? ', blurry' : ', clear'}`,
+    capturePhoto: 'Capture Page',
+    retakePhoto: 'Retake Photo',
+    uploadGallery: 'Upload from Gallery',
+    analyzePages: 'Analyze Pages →',
+    scanAnyway: 'Scan Anyway',
+    addPage: 'Add page',
+    previewBlurToggle: 'Preview blurry check',
+    previewClearToggle: 'Preview clear check',
+    cameraPermissionTitle: 'Camera permission needed',
+    cameraPermissionBody:
+      'Allow camera access to scan agreements, or upload a photo from your gallery.',
+    cameraDeniedAlertTitle: 'Camera Access Required',
+    cameraDeniedAlertBody:
+      'Enable camera permission in Settings to take photos, or upload from your gallery.',
+    openSettings: 'Open Settings',
+    cancel: 'Cancel',
+    grantPermission: 'Allow Camera Access',
+    clearStatusBanner: 'Page looks sharp and readable. Ready to analyze.',
+    noPagesYet: 'Take a photo or choose one from gallery to begin.',
+    cameraFallbackNote:
+      'Live camera is unavailable here. Use Gallery or Capture Demo Page to preview the legibility gate.',
+    captureDemoPage: 'Use Sample Page',
+    galleryErrorTitle: 'Could not open gallery',
+    galleryErrorBody: 'Please allow photo library access in Settings and try again.',
+    cameraErrorTitle: 'Could not capture photo',
+    cameraErrorBody: 'Try again or upload a clear photo from your gallery.',
+
+    // Report screen
+    reportTitleLease: 'Shop Lease Report',
+    reportTitleQuote: 'Supplier Quote Report',
+    listenInKannada: 'Listen in Kannada (ಕನ್ನಡದಲ್ಲಿ ಕೇಳಿ)',
+    listenInEnglish: 'Listen to Audio Summary',
+    playAudioA11y: (label: string) => `Play ${label}`,
+    pauseAudioA11y: (label: string) => `Pause ${label}`,
+    audioFallbackSpeech: 'On-device voice',
+    audioPreviewMode: 'Preview player',
+    annotatedClauses: (page: number) => `Page ${page} · Annotated Clauses`,
+    tapBoxToInspect: 'Tap a box to inspect',
+    pageTab: (page: number) => `Page ${page}`,
+    trueEffectiveCost: 'True Effective Monthly Cost',
+    trueEffectiveQuoteCost: 'Effective Quote Total',
+    printedRent: 'Printed Rent',
+    printedQuote: 'Quoted Subtotal',
+    trueMonthlyCost: 'True Monthly Cost',
+    trueQuoteTotal: 'Effective Total',
+    filterAll: (n: number) => `All (${n})`,
+    filterTraps: (n: number) => `Walk-Away Traps (${n})`,
+    filterMissing: (n: number) => `Missing Clauses (${n})`,
+    noFindingsInTab: 'No clauses in this category.',
+    scanNotFound: 'Scan report not found.',
+    returnHome: 'Return to Home',
+    trapCountSummary: (traps: number, missing: number) => {
+      const parts: string[] = [];
+      if (traps > 0) parts.push(`${traps} ${traps === 1 ? 'Walk-Away Trap' : 'Walk-Away Traps'}`);
+      if (missing > 0) parts.push(`${missing} Missing`);
+      return parts.join(' · ');
+    },
+    trueCostSuffix: '/mo true cost',
+    quoteTotalSuffix: ' quote total',
+
+    // Clause detail screen
+    foundOnPage: (page: number) => `Found on Page ${page}`,
+    relatedClauseMissing: (page: number) => `Related Clause on Page ${page} · Term Missing`,
+    termMissingNoPage: 'Term Missing from Document',
+    detectedFindingNoPage: 'Flagged in Document',
+    noAnchorQuote: 'No matching clause was found in the scanned pages for this required term.',
+    statutoryRefLabel: 'Statutory Risk Reference',
+    plainExplanation: 'Plain Explanation',
+    playKannadaExplanation: 'Play Kannada Explanation',
+    pauseKannadaExplanation: 'Pause Kannada Explanation',
+    politeCounterOffer: 'Polite Counter-Offer',
+    tapToEdit: 'Tap to edit',
+    resetDraft: 'Reset',
+    sendWhatsApp: 'Send Polite Message on WhatsApp',
+    copyMessage: 'Copy Message',
+    messageCopied: 'Message Copied',
+    whatsAppErrorTitle: 'Could not open WhatsApp',
+    whatsAppErrorBody:
+      'Copy the message instead and paste it into your chat with the other party.',
+    findingNotFound: 'Finding not found.',
+
+    // History screen
+    historyTitle: 'Scan History',
+    filterAllDocs: 'All',
+    filterLeaseDocs: 'Shop Leases',
+    filterQuoteDocs: 'Supplier Quotes',
+    emptyHistory: 'No saved scans match this filter yet.',
+    startFirstScan: 'Start a New Scan',
+    savedCount: (n: number) => `${n} saved`,
+  },
+  kn: {
+    brandName: 'ಕವಚ',
+    languageLabel: 'ಭಾಷೆ ಆಯ್ಕೆ',
+    profilePrefix: 'ಪ್ರೊಫೈಲ್',
+    profileSheetTitle: 'ವ್ಯಾಪಾರ ಪ್ರೊಫೈಲ್ ಆಯ್ಕೆಮಾಡಿ',
+    profileSheetSubtitle:
+      'ಇದು ಅಪಾಯ ಪರಿಶೀಲನೆಯ ಸಂದರ್ಭವನ್ನು ನಿಗದಿಪಡಿಸುತ್ತದೆ. ಇದು ಕಾನೂನು ಅಥವಾ ತೆರಿಗೆ ಸಲಹೆಯಲ್ಲ.',
+    close: 'ಮುಚ್ಚಿ',
+    back: 'ಹಿಂದಕ್ಕೆ',
+    checkBeforeSign: 'ಸಹಿ ಹಾಕುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ',
+    shopLeaseTitle: 'ಅಂಗಡಿ ಬಾಡಿಗೆ ಒಪ್ಪಂದ',
+    shopLeaseSubtitle: '11 ತಿಂಗಳ ಲೀಸ್ ಅಪಾಯಗಳು, ಗುಪ್ತ ವೆಚ್ಚ ಮತ್ತು ಬಿಟ್ಟುಹೋದ ಷರತ್ತುಗಳನ್ನು ನೋಡಿ',
+    supplierQuoteTitle: 'ಪೂರೈಕೆದಾರರ ಕೊಟೇಶನ್ / PO',
+    supplierQuoteSubtitle: 'GST ಅಪಾಯ, ಪಾವತಿ ಅವಧಿ ಮತ್ತು ಘಟಕ ವೆಚ್ಚ ಪರಿಶೀಲಿಸಿ',
+    recentScans: 'ಇತ್ತೀಚಿನ ಸ್ಕ್ಯಾನ್‌ಗಳು',
+    saved: 'ಉಳಿಸಲಾಗಿದೆ',
+    navHome: 'ಹೋಮ್',
+    navScan: 'ಸ್ಕ್ಯಾನ್',
+    navHistory: 'ಇತಿಹಾಸ',
+    today: 'ಇಂದು',
+    yesterday: 'ನಿನ್ನೆ',
+    safeToNegotiate: 'ಚರ್ಚಿಸಲು ಸುರಕ್ಷಿತ',
+    reviewSuggested: 'ಪರಿಶೀಲನೆ ಸೂಚಿಸಲಾಗಿದೆ',
+    walkAwayTrapBadge: 'ದೊಡ್ಡ ಅಪಾಯ',
+    missingClauseBadge: 'ಬಿಟ್ಟುಹೋದ ಷರತ್ತು',
+    negotiateBadge: 'ಮಾತುಕತೆ ಮಾಡಿ',
+    handwrittenOverrideBadge: 'ಕೈಬರಹ ತಿದ್ದುಪಡಿ',
+    caReviewBadge: 'CA ಪರಿಶೀಲನೆ ಅಗತ್ಯ',
+    ruleEngineVerified: 'ರೂಲ್ ಎಂಜಿನ್ ಪರಿಶೀಲಿಸಿದೆ',
+    commercialFlagDisclaimer:
+      'ಸಹಿಗೂ ಮುನ್ನಿನ ವಾಣಿಜ್ಯ ಅಪಾಯ ಸೂಚನೆಗಳು ಮಾತ್ರ — ಕಾನೂನು ಅಥವಾ ತೆರಿಗೆ ಸಲಹೆಯಲ್ಲ.',
+
+    // Camera screen
+    docShortLease: 'ಅಂಗಡಿ ಬಾಡಿಗೆ',
+    docShortQuote: 'ಪೂರೈಕೆದಾರ ಕೊಟೇಶನ್',
+    pageOf: (page: number, total: number) => `ಪುಟ ${page} / ${total}`,
+    blurryPill: 'ಮಸುಕಾಗಿದೆ',
+    toggleFlash: 'ಫ್ಲ್ಯಾಶ್ ಬದಲಾಯಿಸಿ',
+    pageThumbA11y: (page: number, blurry: boolean) =>
+      `ಪುಟ ${page}${blurry ? ', ಮಸುಕಾಗಿದೆ' : ', ಸ್ಪಷ್ಟವಾಗಿದೆ'}`,
+    capturePhoto: 'ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    retakePhoto: 'ಮತ್ತೆ ಫೋಟೋ ತೆಗೆಯಿರಿ',
+    uploadGallery: 'ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ',
+    analyzePages: 'ಪುಟಗಳನ್ನು ವಿಶ್ಲೇಷಿಸಿ →',
+    scanAnyway: 'ಹಾಗೆಯೇ ಸ್ಕ್ಯಾನ್ ಮಾಡಿ',
+    addPage: 'ಪುಟ ಸೇರಿಸಿ',
+    previewBlurToggle: 'ಮಸುಕು ಪರಿಶೀಲನೆ ನೋಡಿ',
+    previewClearToggle: 'ಸ್ಪಷ್ಟ ಪರಿಶೀಲನೆ ನೋಡಿ',
+    cameraPermissionTitle: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ಬೇಕಾಗಿದೆ',
+    cameraPermissionBody:
+      'ಒಪ್ಪಂದಗಳನ್ನು ಸ್ಕ್ಯಾನ್ ಮಾಡಲು ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ, ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ.',
+    cameraDeniedAlertTitle: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ಅಗತ್ಯವಿದೆ',
+    cameraDeniedAlertBody:
+      'ಫೋಟೋ ತೆಗೆಯಲು ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ, ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ.',
+    openSettings: 'ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ',
+    cancel: 'ರದ್ದುಮಾಡಿ',
+    grantPermission: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ',
+    clearStatusBanner: 'ಪುಟ ಸ್ಪಷ್ಟವಾಗಿದೆ ಮತ್ತು ಓದಲು ಸಿದ್ಧವಾಗಿದೆ.',
+    noPagesYet: 'ಪ್ರಾರಂಭಿಸಲು ಫೋಟೋ ತೆಗೆಯಿರಿ ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ.',
+    cameraFallbackNote:
+      'ಈ ಸಾಧನದಲ್ಲಿ ಲೈವ್ ಕ್ಯಾಮೆರಾ ಲಭ್ಯವಿಲ್ಲ. ಗ್ಯಾಲರಿ ಅಥವಾ ಮಾದರಿ ಪುಟ ಬಳಸಿ.',
+    captureDemoPage: 'ಮಾದರಿ ಪುಟ ಬಳಸಿ',
+    galleryErrorTitle: 'ಗ್ಯಾಲರಿ ತೆರೆಯಲಾಗಲಿಲ್ಲ',
+    galleryErrorBody: 'ದಯವಿಟ್ಟು ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಫೋಟೋ ಅನುಮತಿ ನೀಡಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+    cameraErrorTitle: 'ಫೋಟೋ ತೆಗೆಯಲಾಗಲಿಲ್ಲ',
+    cameraErrorBody: 'ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಸ್ಪಷ್ಟ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ.',
+
+    // Report screen
+    reportTitleLease: 'ಬಾಡಿಗೆ ಒಪ್ಪಂದದ ವರದಿ',
+    reportTitleQuote: 'ಕೊಟೇಶನ್ ವರದಿ',
+    listenInKannada: 'ಕನ್ನಡದಲ್ಲಿ ಕೇಳಿ (Listen in Kannada)',
+    listenInEnglish: 'ಆಡಿಯೋ ಸಾರಾಂಶ ಕೇಳಿ',
+    playAudioA11y: (label: string) => `${label} ಪ್ಲೇ ಮಾಡಿ`,
+    pauseAudioA11y: (label: string) => `${label} ನಿಲ್ಲಿಸಿ`,
+    audioFallbackSpeech: 'ಸಾಧನದ ಧ್ವನಿ',
+    audioPreviewMode: 'ಪ್ರಿವ್ಯೂ ಪ್ಲೇಯರ್',
+    annotatedClauses: (page: number) => `ಪುಟ ${page} · ಗುರುತಿಸಿದ ಷರತ್ತುಗಳು`,
+    tapBoxToInspect: 'ನೋಡಲು ಬಾಕ್ಸ್ ಒತ್ತಿರಿ',
+    pageTab: (page: number) => `ಪುಟ ${page}`,
+    trueEffectiveCost: 'ನಿಜವಾದ ಮಾಸಿಕ ವೆಚ್ಚ',
+    trueEffectiveQuoteCost: 'ಅಂತಿಮ ಕೊಟೇಶನ್ ಮೊತ್ತ',
+    printedRent: 'ಮುದ್ರಿತ ಬಾಡಿಗೆ',
+    printedQuote: 'ಮುದ್ರಿತ ಮೊತ್ತ',
+    trueMonthlyCost: 'ನಿಜವಾದ ವೆಚ್ಚ',
+    trueQuoteTotal: 'ಅಂತಿಮ ಮೊತ್ತ',
+    filterAll: (n: number) => `ಎಲ್ಲಾ (${n})`,
+    filterTraps: (n: number) => `ದೊಡ್ಡ ಅಪಾಯ (${n})`,
+    filterMissing: (n: number) => `ಬಿಟ್ಟುಹೋದವು (${n})`,
+    noFindingsInTab: 'ಈ ವಿಭಾಗದಲ್ಲಿ ಯಾವುದೇ ಷರತ್ತುಗಳಿಲ್ಲ.',
+    scanNotFound: 'ಸ್ಕ್ಯಾನ್ ವರದಿ ಕಂಡುಬಂದಿಲ್ಲ.',
+    returnHome: 'ಹೋಮ್‌ಗೆ ಹಿಂತಿರುಗಿ',
+    trapCountSummary: (traps: number, missing: number) => {
+      const parts: string[] = [];
+      if (traps > 0) parts.push(`${traps} ದೊಡ್ಡ ಅಪಾಯ`);
+      if (missing > 0) parts.push(`${missing} ಬಿಟ್ಟುಹೋದವು`);
+      return parts.join(' · ');
+    },
+    trueCostSuffix: '/ತಿಂ ನಿಜ ವೆಚ್ಚ',
+    quoteTotalSuffix: ' ಒಟ್ಟು ಕೊಟೇಶನ್',
+
+    // Clause detail screen
+    foundOnPage: (page: number) => `ಪುಟ ${page} ರಲ್ಲಿ ಕಂಡುಬಂದಿದೆ`,
+    relatedClauseMissing: (page: number) => `ಪುಟ ${page} ರ ಸಂಬಂಧಿತ ಷರತ್ತು · ನಿಯಮ ಬಿಟ್ಟುಹೋಗಿದೆ`,
+    termMissingNoPage: 'ದಾಖಲೆಯಲ್ಲಿ ನಿಯಮ ಬಿಟ್ಟುಹೋಗಿದೆ',
+    detectedFindingNoPage: 'ದಾಖಲೆಯಲ್ಲಿ ಗುರುತಿಸಲಾಗಿದೆ',
+    noAnchorQuote: 'ಈ ಅಗತ್ಯ ನಿಯಮಕ್ಕೆ ಸ್ಕ್ಯಾನ್ ಮಾಡಿದ ಪುಟಗಳಲ್ಲಿ ಹೊಂದುವ ಷರತ್ತು ಸಿಗಲಿಲ್ಲ.',
+    statutoryRefLabel: 'ಕಾನೂನು ಅಪಾಯ ಉಲ್ಲೇಖ',
+    plainExplanation: 'ಸರಳ ವಿವರಣೆ',
+    playKannadaExplanation: 'ಕನ್ನಡ ವಿವರಣೆ ಕೇಳಿ',
+    pauseKannadaExplanation: 'ಕನ್ನಡ ವಿವರಣೆ ನಿಲ್ಲಿಸಿ',
+    politeCounterOffer: 'ವಿನಮ್ರ ಪ್ರಸ್ತಾವನೆ ಸಂದೇಶ',
+    tapToEdit: 'ತಿದ್ದುಪಡಿ ಮಾಡಲು ಒತ್ತಿರಿ',
+    resetDraft: 'ಮರುಹೊಂದಿಸಿ',
+    sendWhatsApp: 'WhatsApp ನಲ್ಲಿ ವಿನಮ್ರ ಸಂದೇಶ ಕಳುಹಿಸಿ',
+    copyMessage: 'ಸಂದೇಶ ನಕಲಿಸಿ',
+    messageCopied: 'ಸಂದೇಶ ನಕಲಿಸಲಾಗಿದೆ',
+    whatsAppErrorTitle: 'WhatsApp ತೆರೆಯಲಾಗಲಿಲ್ಲ',
+    whatsAppErrorBody: 'ಸಂದೇಶವನ್ನು ನಕಲಿಸಿ ನಿಮ್ಮ ಚಾಟ್‌ನಲ್ಲಿ ಪೇಸ್ಟ್ ಮಾಡಿ.',
+    findingNotFound: 'ಷರತ್ತು ಕಂಡುಬಂದಿಲ್ಲ.',
+
+    // History screen
+    historyTitle: 'ಸ್ಕ್ಯಾನ್ ಇತಿಹಾಸ',
+    filterAllDocs: 'ಎಲ್ಲಾ',
+    filterLeaseDocs: 'ಬಾಡಿಗೆ ಒಪ್ಪಂದ',
+    filterQuoteDocs: 'ಕೊಟೇಶನ್',
+    emptyHistory: 'ಈ ಫಿಲ್ಟರ್‌ಗೆ ಯಾವುದೇ ಸ್ಕ್ಯಾನ್‌ಗಳಿಲ್ಲ.',
+    startFirstScan: 'ಹೊಸ ಸ್ಕ್ಯಾನ್ ಪ್ರಾರಂಭಿಸಿ',
+    savedCount: (n: number) => `${n} ಉಳಿಸಲಾಗಿದೆ`,
+  },
+} as const;
+
+export function getStrings(lang: Language) {
+  return STRINGS[lang];
+}
+
+export function getProfileLabel(profile: BusinessProfile, lang: Language): string {
+  const option = PROFILE_OPTIONS.find((item) => item.value === profile) ?? PROFILE_OPTIONS[0];
+  return lang === 'kn' ? option.labelKn : option.labelEn;
+}
+
+export function getDocShortLabel(docType: DocType, lang: Language): string {
+  const s = getStrings(lang);
+  return docType === 'shop_lease' ? s.docShortLease : s.docShortQuote;
+}
