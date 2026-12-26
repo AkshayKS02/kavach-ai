@@ -1,0 +1,109 @@
+-- Kavach Prototype Schema for Supabase Postgres
+-- Covers: public.scans table, enum constraints, device history index, RLS policy notes,
+-- and Storage bucket setup notes for `scan-images` and `kannada-audio`.
+
+create extension if not exists pgcrypto;
+
+create table if not exists public.scans (
+    id uuid primary key default gen_random_uuid(),
+    device_id text not null check (char_length(trim(device_id)) > 0),
+    title text not null,
+    doc_type text not null check (doc_type in ('shop_lease', 'supplier_quote')),
+    business_profile text not null check (
+        business_profile in (
+            'udyam_micro',
+            'udyam_small',
+            'udyam_medium',
+            'trader_unregistered'
+        )
+    ),
+    created_at timestamptz not null default timezone('utc', now()),
+
+    -- Media URLs / paths referencing Supabase Storage buckets below
+    image_urls jsonb not null default '[]'::jsonb,
+    audio_summary_url text,
+    audio_summary_text_en text not null default '',
+    audio_summary_text_kn text not null default '',
+
+    -- Locked API Contract JSON payloads
+    cost_breakdown jsonb not null,
+    findings jsonb not null default '[]'::jsonb,
+
+    -- Denormalized summary columns for fast GET /api/scans?device_id=<id>
+    walk_away_count integer not null default 0 check (walk_away_count >= 0),
+    missing_count integer not null default 0 check (missing_count >= 0),
+    true_monthly_cost numeric(14, 2) not null default 0 check (true_monthly_cost >= 0),
+    status_badge text not null default 'safe' check (status_badge in ('critical', 'warning', 'safe'))
+);
+
+create index if not exists idx_scans_device_created_at
+    on public.scans (device_id, created_at desc);
+
+-- =============================================================================
+-- Row Level Security (RLS)
+-- =============================================================================
+-- All prototype writes happen through the FastAPI backend using
+-- SUPABASE_SERVICE_ROLE_KEY (which bypasses RLS). Enabling RLS ensures the anon
+-- key cannot enumerate or tamper with other devices' contract scans.
+
+alter table public.scans enable row level security;
+
+-- Optional policy if the mobile client ever reads directly with an anon JWT
+-- carrying an `x-device-id` header or custom claim. For the prototype, prefer
+-- routing reads through GET /api/scans and GET /api/scans/{id}.
+drop policy if exists "scans_select_own_device" on public.scans;
+create policy "scans_select_own_device"
+    on public.scans
+    for select
+    using (
+        device_id = coalesce(
+            current_setting('request.headers', true)::jsonb ->> 'x-device-id',
+            ''
+        )
+    );
+
+-- Explicitly deny direct anon/authenticated client mutations (backend writes via service role).
+drop policy if exists "scans_deny_direct_insert" on public.scans;
+create policy "scans_deny_direct_insert"
+    on public.scans
+    for insert
+    with check (false);
+
+drop policy if exists "scans_deny_direct_update" on public.scans;
+create policy "scans_deny_direct_update"
+    on public.scans
+    for update
+    using (false);
+
+drop policy if exists "scans_deny_direct_delete" on public.scans;
+create policy "scans_deny_direct_delete"
+    on public.scans
+    for delete
+    using (false);
+
+-- =============================================================================
+-- Supabase Storage Bucket Setup Notes
+-- =============================================================================
+-- Create two PRIVATE buckets in Supabase Storage (Dashboard -> Storage) or via SQL:
+--
+--   1. `scan-images`
+--      - Stores photographed/compressed contract pages (JPEG/PNG/WebP).
+--      - Recommended limits: max 5 MB per file; MIME types image/jpeg, image/png, image/webp.
+--      - Object key convention: `{device_id}/{scan_id}/page-{page_number}.jpg`
+--      - Keep private because contracts contain PII, rent, and bank/PAN details;
+--        issue short-lived signed URLs from the backend when returning ScanReport.
+--
+--   2. `kannada-audio`
+--      - Stores Sarvam AI Bulbul V4 Flash Kannada summary & clause explanations.
+--      - Recommended limits: max 10 MB per file; MIME types audio/wav, audio/mpeg, audio/mp3.
+--      - Object key convention: `{device_id}/{scan_id}/summary-kn.wav` or `{finding_id}-kn.wav`
+--      - Keep private and return signed URLs (or public only for non-sensitive demo assets).
+--
+-- Example SQL to provision buckets (run once with service/owner role in Supabase SQL editor):
+/*
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values
+    ('scan-images', 'scan-images', false, 5242880, array['image/jpeg', 'image/png', 'image/webp']),
+    ('kannada-audio', 'kannada-audio', false, 10485760, array['audio/wav', 'audio/mpeg', 'audio/mp3'])
+on conflict (id) do nothing;
+*/
