@@ -1,0 +1,724 @@
+"""Persistence & private media storage abstraction for Kavach.
+
+Supports two backends with an identical interface:
+- `SupabaseScanStore`: Postgres `public.scans` + private Storage buckets
+  (`scan-images` max 5 MB, `kannada-audio` max 10 MB) returning short-lived
+  signed URLs. Never exposes `SUPABASE_SERVICE_ROLE_KEY`.
+- `LocalScanStore`: Automatic SQLite + local-disk fallback when Supabase env
+  vars are unset so tests and local dev run cleanly with zero credentials.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import io
+import json
+import logging
+from pathlib import Path
+import re
+import sqlite3
+import threading
+from typing import Any, Optional, Protocol
+from urllib.parse import quote
+import uuid
+
+from PIL import Image, ImageOps
+
+from app.config import Settings
+from app.schemas import (
+    BusinessProfile,
+    CostBreakdown,
+    DocType,
+    Finding,
+    ScanReport,
+    ScanSummary,
+)
+
+logger = logging.getLogger(__name__)
+
+IMAGE_BUCKET = "scan-images"
+AUDIO_BUCKET = "kannada-audio"
+ALLOWED_BUCKETS = frozenset({IMAGE_BUCKET, AUDIO_BUCKET})
+
+MAX_STORAGE_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB (`scan-images` bucket ceiling)
+MAX_STORAGE_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB (`kannada-audio` bucket ceiling)
+MAX_STORAGE_IMAGE_WIDTH = 1600
+
+_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_ALLOWED_IMAGE_FORMATS = {
+    "JPEG": ("image/jpeg", "jpg"),
+    "PNG": ("image/png", "png"),
+    "WEBP": ("image/webp", "webp"),
+}
+
+
+class StorageError(RuntimeError):
+    """Raised when media compression, upload, or persistence fails."""
+
+
+@dataclass(frozen=True)
+class PreparedBlob:
+    """Validated/compressed binary object ready for storage upload."""
+
+    data: bytes
+    content_type: str
+    extension: str
+
+
+def sanitize_path_segment(value: str, field_name: str = "identifier") -> str:
+    """Validate an identifier so storage object keys cannot traverse paths."""
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string")
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 128:
+        raise ValueError(f"{field_name} must be between 1 and 128 characters")
+    if cleaned in (".", "..") or ".." in cleaned:
+        raise ValueError(f"{field_name} contains disallowed path characters")
+    if not _SAFE_SEGMENT_RE.match(cleaned):
+        raise ValueError(
+            f"{field_name} may contain only letters, digits, dots, underscores, and hyphens"
+        )
+    return cleaned
+
+
+def validate_device_id(value: str) -> str:
+    """Validate and normalize an anonymous client device_id."""
+    return sanitize_path_segment(value, field_name="device_id")
+
+
+def _flatten_to_rgb(image: Image.Image) -> Image.Image:
+    """Convert any Pillow image mode safely to opaque RGB for JPEG encoding."""
+    if image.mode == "RGB":
+        return image
+    if image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info):
+        rgba = image.convert("RGBA")
+        background = Image.new("RGB", rgba.size, (255, 255, 255))
+        background.paste(rgba, mask=rgba.split()[3])
+        return background
+    return image.convert("RGB")
+
+
+def compress_image_for_storage(
+    data: bytes,
+    max_bytes: int = MAX_STORAGE_IMAGE_BYTES,
+    max_width: int = MAX_STORAGE_IMAGE_WIDTH,
+) -> PreparedBlob:
+    """Ensure uploaded image conforms to `scan-images` format and <= 5 MB limit."""
+    if not data:
+        raise ValueError("image bytes are empty")
+
+    try:
+        with Image.open(io.BytesIO(data)) as raw_img:
+            img_format = (raw_img.format or "").upper()
+            if len(data) <= max_bytes and img_format in _ALLOWED_IMAGE_FORMATS:
+                mime_type, ext = _ALLOWED_IMAGE_FORMATS[img_format]
+                return PreparedBlob(data=data, content_type=mime_type, extension=ext)
+
+            transposed = ImageOps.exif_transpose(raw_img)
+            rgb_img = _flatten_to_rgb(transposed)
+
+            if rgb_img.width > max_width:
+                scale = max_width / float(rgb_img.width)
+                new_height = max(1, int(round(rgb_img.height * scale)))
+                rgb_img = rgb_img.resize((max_width, new_height), Image.Resampling.LANCZOS)
+
+            current = rgb_img
+            for _ in range(4):
+                for quality in (85, 75, 65, 55, 45):
+                    out = io.BytesIO()
+                    current.save(out, format="JPEG", quality=quality, optimize=True)
+                    encoded = out.getvalue()
+                    if len(encoded) <= max_bytes:
+                        return PreparedBlob(
+                            data=encoded,
+                            content_type="image/jpeg",
+                            extension="jpg",
+                        )
+                next_w = max(320, int(current.width * 0.8))
+                next_h = max(320, int(current.height * 0.8))
+                if next_w == current.width and next_h == current.height:
+                    break
+                current = current.resize((next_w, next_h), Image.Resampling.LANCZOS)
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise StorageError("Failed to prepare image for storage") from exc
+
+    raise StorageError(f"Image could not be compressed under {max_bytes} bytes")
+
+
+def _utc_iso(dt: datetime) -> str:
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _parse_dt(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    raise ValueError(f"Unsupported timestamp value: {type(value).__name__}")
+
+
+def _is_valid_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+class ScanStore(Protocol):
+    """Protocol implemented by both Supabase and local SQLite fallback stores."""
+
+    backend_name: str
+
+    def save_scan(
+        self,
+        report: ScanReport,
+        image_blobs: list[PreparedBlob],
+        summary_audio: Optional[PreparedBlob],
+        finding_audios: dict[str, PreparedBlob],
+        base_url: Optional[str] = None,
+    ) -> ScanReport: ...
+
+    def list_scans(self, device_id: str) -> list[ScanSummary]: ...
+
+    def get_scan(
+        self,
+        scan_id: str,
+        device_id: str,
+        base_url: Optional[str] = None,
+    ) -> Optional[ScanReport]: ...
+
+
+def _prepare_storage_keys(
+    report: ScanReport,
+    image_blobs: list[PreparedBlob],
+    summary_audio: Optional[PreparedBlob],
+    finding_audios: dict[str, PreparedBlob],
+) -> tuple[list[tuple[str, PreparedBlob]], Optional[tuple[str, PreparedBlob]], dict[str, tuple[str, PreparedBlob]]]:
+    safe_device = sanitize_path_segment(report.device_id, "device_id")
+    safe_scan = sanitize_path_segment(report.id, "scan_id")
+
+    image_entries: list[tuple[str, PreparedBlob]] = []
+    for idx, blob in enumerate(image_blobs, start=1):
+        if len(blob.data) > MAX_STORAGE_IMAGE_BYTES:
+            raise StorageError("Compressed image exceeds 5 MB bucket limit")
+        key = f"{safe_device}/{safe_scan}/page-{idx}.{blob.extension}"
+        image_entries.append((key, blob))
+
+    summary_entry: Optional[tuple[str, PreparedBlob]] = None
+    if summary_audio is not None:
+        if len(summary_audio.data) > MAX_STORAGE_AUDIO_BYTES:
+            logger.warning("Skipping summary audio exceeding 10 MB bucket limit")
+        else:
+            key = f"{safe_device}/{safe_scan}/summary-kn.{summary_audio.extension}"
+            summary_entry = (key, summary_audio)
+
+    finding_entries: dict[str, tuple[str, PreparedBlob]] = {}
+    for finding_id, blob in finding_audios.items():
+        if len(blob.data) > MAX_STORAGE_AUDIO_BYTES:
+            continue
+        safe_finding = sanitize_path_segment(finding_id, "finding_id")
+        key = f"{safe_device}/{safe_scan}/{safe_finding}-kn.{blob.extension}"
+        finding_entries[finding_id] = (key, blob)
+
+    return image_entries, summary_entry, finding_entries
+
+
+class LocalScanStore:
+    """SQLite + local-disk fallback matching the `public.scans` schema."""
+
+    backend_name = "local"
+
+    def __init__(self, db_path: Path, storage_dir: Path, public_base_url: Optional[str] = None):
+        self.db_path = Path(db_path)
+        self.storage_dir = Path(storage_dir).resolve()
+        self.public_base_url = public_base_url.rstrip("/") if public_base_url else None
+        self._lock = threading.Lock()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                create table if not exists scans (
+                    id text primary key,
+                    device_id text not null,
+                    title text not null,
+                    doc_type text not null,
+                    business_profile text not null,
+                    created_at text not null,
+                    image_urls text not null,
+                    audio_summary_url text,
+                    audio_summary_text_en text not null,
+                    audio_summary_text_kn text not null,
+                    cost_breakdown text not null,
+                    findings text not null,
+                    walk_away_count integer not null,
+                    missing_count integer not null,
+                    true_monthly_cost real not null,
+                    status_badge text not null
+                )
+                """
+            )
+            conn.execute(
+                """
+                create index if not exists idx_scans_device_created_at
+                    on scans (device_id, created_at desc)
+                """
+            )
+            conn.commit()
+
+    def _media_url(
+        self,
+        bucket: str,
+        key: str,
+        device_id: str,
+        base_url: Optional[str],
+    ) -> str:
+        prefix = (self.public_base_url or (base_url.rstrip("/") if base_url else "")).rstrip("/")
+        encoded_device = quote(device_id, safe="")
+        path = f"/api/media/{bucket}/{key}?device_id={encoded_device}"
+        return f"{prefix}{path}" if prefix else path
+
+    def _write_blob(self, bucket: str, key: str, blob: PreparedBlob) -> None:
+        bucket_root = (self.storage_dir / bucket).resolve()
+        target = (bucket_root / key).resolve()
+        if not target.is_relative_to(bucket_root):
+            raise StorageError("Invalid storage object path")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob.data)
+
+    def resolve_media_path(
+        self,
+        bucket: str,
+        device_id: str,
+        scan_id: str,
+        filename: str,
+    ) -> Optional[Path]:
+        """Resolve a local media path safely with strict path-traversal protection."""
+        if bucket not in ALLOWED_BUCKETS:
+            return None
+        try:
+            safe_device = sanitize_path_segment(device_id, "device_id")
+            safe_scan = sanitize_path_segment(scan_id, "scan_id")
+            safe_file = sanitize_path_segment(filename, "filename")
+        except ValueError:
+            return None
+
+        bucket_root = (self.storage_dir / bucket).resolve()
+        candidate = (bucket_root / safe_device / safe_scan / safe_file).resolve()
+        if not candidate.is_relative_to(bucket_root):
+            return None
+        if not candidate.is_file():
+            return None
+        return candidate
+
+    def save_scan(
+        self,
+        report: ScanReport,
+        image_blobs: list[PreparedBlob],
+        summary_audio: Optional[PreparedBlob],
+        finding_audios: dict[str, PreparedBlob],
+        base_url: Optional[str] = None,
+    ) -> ScanReport:
+        image_entries, summary_entry, finding_entries = _prepare_storage_keys(
+            report, image_blobs, summary_audio, finding_audios
+        )
+
+        image_keys: list[str] = []
+        for key, blob in image_entries:
+            self._write_blob(IMAGE_BUCKET, key, blob)
+            image_keys.append(key)
+
+        summary_key: Optional[str] = None
+        if summary_entry is not None:
+            summary_key, blob = summary_entry
+            self._write_blob(AUDIO_BUCKET, summary_key, blob)
+
+        stored_findings: list[Finding] = []
+        resolved_findings: list[Finding] = []
+        for finding in report.findings:
+            if finding.id in finding_entries:
+                f_key, f_blob = finding_entries[finding.id]
+                self._write_blob(AUDIO_BUCKET, f_key, f_blob)
+                stored_findings.append(finding.model_copy(update={"audio_url": f_key}))
+                resolved_findings.append(
+                    finding.model_copy(
+                        update={
+                            "audio_url": self._media_url(
+                                AUDIO_BUCKET, f_key, report.device_id, base_url
+                            )
+                        }
+                    )
+                )
+            else:
+                stored_findings.append(finding.model_copy(update={"audio_url": None}))
+                resolved_findings.append(finding.model_copy(update={"audio_url": None}))
+
+        summary = ScanSummary.from_report(report)
+        created_iso = _utc_iso(report.created_at)
+
+        with self._lock, closing(self._connect()) as conn:
+            conn.execute(
+                """
+                insert into scans (
+                    id, device_id, title, doc_type, business_profile, created_at,
+                    image_urls, audio_summary_url, audio_summary_text_en,
+                    audio_summary_text_kn, cost_breakdown, findings,
+                    walk_away_count, missing_count, true_monthly_cost, status_badge
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report.id,
+                    report.device_id,
+                    report.title,
+                    report.doc_type.value,
+                    report.business_profile.value,
+                    created_iso,
+                    json.dumps(image_keys),
+                    summary_key,
+                    report.audio_summary_text_en,
+                    report.audio_summary_text_kn,
+                    report.cost_breakdown.model_dump_json(),
+                    json.dumps([f.model_dump(mode="json") for f in stored_findings]),
+                    summary.walk_away_count,
+                    summary.missing_count,
+                    summary.true_monthly_cost,
+                    summary.status_badge.value,
+                ),
+            )
+            conn.commit()
+
+        return report.model_copy(
+            update={
+                "image_urls": [
+                    self._media_url(IMAGE_BUCKET, key, report.device_id, base_url)
+                    for key in image_keys
+                ],
+                "audio_summary_url": (
+                    self._media_url(AUDIO_BUCKET, summary_key, report.device_id, base_url)
+                    if summary_key
+                    else None
+                ),
+                "findings": resolved_findings,
+            }
+        )
+
+    def list_scans(self, device_id: str) -> list[ScanSummary]:
+        clean_device = validate_device_id(device_id)
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                select id, title, doc_type, created_at,
+                       walk_away_count, missing_count, true_monthly_cost, status_badge
+                from scans
+                where device_id = ?
+                order by created_at desc, rowid desc
+                """,
+                (clean_device,),
+            ).fetchall()
+
+        summaries: list[ScanSummary] = []
+        for row in rows:
+            summaries.append(
+                ScanSummary(
+                    id=row["id"],
+                    title=row["title"],
+                    doc_type=DocType(row["doc_type"]),
+                    created_at=_parse_dt(row["created_at"]),
+                    walk_away_count=int(row["walk_away_count"]),
+                    missing_count=int(row["missing_count"]),
+                    true_monthly_cost=float(row["true_monthly_cost"]),
+                    status_badge=row["status_badge"],
+                )
+            )
+        return summaries
+
+    def get_scan(
+        self,
+        scan_id: str,
+        device_id: str,
+        base_url: Optional[str] = None,
+    ) -> Optional[ScanReport]:
+        clean_device = validate_device_id(device_id)
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                select * from scans
+                where id = ? and device_id = ?
+                """,
+                (scan_id, clean_device),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        image_keys: list[str] = json.loads(row["image_urls"] or "[]")
+        summary_key: Optional[str] = row["audio_summary_url"]
+        raw_findings: list[dict[str, Any]] = json.loads(row["findings"] or "[]")
+
+        resolved_findings: list[Finding] = []
+        for item in raw_findings:
+            finding = Finding.model_validate(item)
+            audio_key = finding.audio_url
+            resolved_url = (
+                self._media_url(AUDIO_BUCKET, audio_key, clean_device, base_url)
+                if audio_key
+                else None
+            )
+            resolved_findings.append(finding.model_copy(update={"audio_url": resolved_url}))
+
+        return ScanReport(
+            id=row["id"],
+            device_id=row["device_id"],
+            title=row["title"],
+            doc_type=DocType(row["doc_type"]),
+            business_profile=BusinessProfile(row["business_profile"]),
+            created_at=_parse_dt(row["created_at"]),
+            image_urls=[
+                self._media_url(IMAGE_BUCKET, key, clean_device, base_url)
+                for key in image_keys
+            ],
+            audio_summary_url=(
+                self._media_url(AUDIO_BUCKET, summary_key, clean_device, base_url)
+                if summary_key
+                else None
+            ),
+            audio_summary_text_en=row["audio_summary_text_en"],
+            audio_summary_text_kn=row["audio_summary_text_kn"],
+            cost_breakdown=CostBreakdown.model_validate_json(row["cost_breakdown"]),
+            findings=resolved_findings,
+        )
+
+
+class SupabaseScanStore:
+    """Supabase Postgres + private Storage client using service role key."""
+
+    backend_name = "supabase"
+
+    def __init__(self, settings: Settings):
+        if not settings.supabase_url or not settings.supabase_service_role_key:
+            raise ValueError("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required")
+        # Lazy import so offline/local fallback never imports supabase SDK.
+        from supabase import create_client
+
+        self._client = create_client(settings.supabase_url, settings.supabase_service_role_key)
+        self._signed_url_ttl = settings.storage_signed_url_ttl_seconds
+
+    def _upload_blob(self, bucket: str, key: str, blob: PreparedBlob) -> None:
+        self._client.storage.from_(bucket).upload(
+            path=key,
+            file=blob.data,
+            file_options={
+                "content-type": blob.content_type,
+                "upsert": "true",
+            },
+        )
+
+    def _signed_url(self, bucket: str, key: str) -> Optional[str]:
+        try:
+            response = self._client.storage.from_(bucket).create_signed_url(
+                key,
+                self._signed_url_ttl,
+            )
+        except Exception as exc:  # noqa: BLE001 — sanitize external SDK errors
+            logger.warning("Failed to sign storage URL for bucket %s: %s", bucket, type(exc).__name__)
+            return None
+        if isinstance(response, dict):
+            return response.get("signedURL") or response.get("signedUrl")
+        return None
+
+    def save_scan(
+        self,
+        report: ScanReport,
+        image_blobs: list[PreparedBlob],
+        summary_audio: Optional[PreparedBlob],
+        finding_audios: dict[str, PreparedBlob],
+        base_url: Optional[str] = None,
+    ) -> ScanReport:
+        _ = base_url
+        image_entries, summary_entry, finding_entries = _prepare_storage_keys(
+            report, image_blobs, summary_audio, finding_audios
+        )
+
+        image_keys: list[str] = []
+        image_urls: list[str] = []
+        try:
+            for key, blob in image_entries:
+                self._upload_blob(IMAGE_BUCKET, key, blob)
+                image_keys.append(key)
+                signed = self._signed_url(IMAGE_BUCKET, key)
+                if signed:
+                    image_urls.append(signed)
+
+            summary_key: Optional[str] = None
+            summary_url: Optional[str] = None
+            if summary_entry is not None:
+                summary_key, blob = summary_entry
+                self._upload_blob(AUDIO_BUCKET, summary_key, blob)
+                summary_url = self._signed_url(AUDIO_BUCKET, summary_key)
+
+            stored_findings: list[Finding] = []
+            resolved_findings: list[Finding] = []
+            for finding in report.findings:
+                if finding.id in finding_entries:
+                    f_key, f_blob = finding_entries[finding.id]
+                    self._upload_blob(AUDIO_BUCKET, f_key, f_blob)
+                    stored_findings.append(finding.model_copy(update={"audio_url": f_key}))
+                    resolved_findings.append(
+                        finding.model_copy(
+                            update={"audio_url": self._signed_url(AUDIO_BUCKET, f_key)}
+                        )
+                    )
+                else:
+                    stored_findings.append(finding.model_copy(update={"audio_url": None}))
+                    resolved_findings.append(finding.model_copy(update={"audio_url": None}))
+
+            summary = ScanSummary.from_report(report)
+            row = {
+                "id": report.id,
+                "device_id": report.device_id,
+                "title": report.title,
+                "doc_type": report.doc_type.value,
+                "business_profile": report.business_profile.value,
+                "created_at": _utc_iso(report.created_at),
+                "image_urls": image_keys,
+                "audio_summary_url": summary_key,
+                "audio_summary_text_en": report.audio_summary_text_en,
+                "audio_summary_text_kn": report.audio_summary_text_kn,
+                "cost_breakdown": report.cost_breakdown.model_dump(mode="json"),
+                "findings": [f.model_dump(mode="json") for f in stored_findings],
+                "walk_away_count": summary.walk_away_count,
+                "missing_count": summary.missing_count,
+                "true_monthly_cost": summary.true_monthly_cost,
+                "status_badge": summary.status_badge.value,
+            }
+            self._client.table("scans").insert(row).execute()
+        except Exception as exc:  # noqa: BLE001 — never leak credentials or SDK internals
+            logger.error("Supabase save_scan failed: %s", type(exc).__name__)
+            raise StorageError("Failed to persist scan") from exc
+
+        return report.model_copy(
+            update={
+                "image_urls": image_urls,
+                "audio_summary_url": summary_url,
+                "findings": resolved_findings,
+            }
+        )
+
+    def list_scans(self, device_id: str) -> list[ScanSummary]:
+        clean_device = validate_device_id(device_id)
+        try:
+            response = (
+                self._client.table("scans")
+                .select(
+                    "id, title, doc_type, created_at, walk_away_count, "
+                    "missing_count, true_monthly_cost, status_badge"
+                )
+                .eq("device_id", clean_device)
+                .order("created_at", desc=True)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase list_scans failed: %s", type(exc).__name__)
+            raise StorageError("Failed to list scans") from exc
+
+        return [
+            ScanSummary(
+                id=row["id"],
+                title=row["title"],
+                doc_type=DocType(row["doc_type"]),
+                created_at=_parse_dt(row["created_at"]),
+                walk_away_count=int(row["walk_away_count"]),
+                missing_count=int(row["missing_count"]),
+                true_monthly_cost=float(row["true_monthly_cost"]),
+                status_badge=row["status_badge"],
+            )
+            for row in rows
+        ]
+
+    def get_scan(
+        self,
+        scan_id: str,
+        device_id: str,
+        base_url: Optional[str] = None,
+    ) -> Optional[ScanReport]:
+        _ = base_url
+        clean_device = validate_device_id(device_id)
+        if not _is_valid_uuid(scan_id):
+            return None
+
+        try:
+            response = (
+                self._client.table("scans")
+                .select("*")
+                .eq("id", scan_id)
+                .eq("device_id", clean_device)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase get_scan failed: %s", type(exc).__name__)
+            raise StorageError("Failed to fetch scan") from exc
+
+        if not rows:
+            return None
+
+        row = rows[0]
+        image_keys: list[str] = row.get("image_urls") or []
+        image_urls = [
+            url
+            for key in image_keys
+            if (url := self._signed_url(IMAGE_BUCKET, key)) is not None
+        ]
+        summary_key: Optional[str] = row.get("audio_summary_url")
+        summary_url = self._signed_url(AUDIO_BUCKET, summary_key) if summary_key else None
+
+        resolved_findings: list[Finding] = []
+        for item in row.get("findings") or []:
+            finding = Finding.model_validate(item)
+            audio_key = finding.audio_url
+            resolved_url = self._signed_url(AUDIO_BUCKET, audio_key) if audio_key else None
+            resolved_findings.append(finding.model_copy(update={"audio_url": resolved_url}))
+
+        return ScanReport(
+            id=row["id"],
+            device_id=row["device_id"],
+            title=row["title"],
+            doc_type=DocType(row["doc_type"]),
+            business_profile=BusinessProfile(row["business_profile"]),
+            created_at=_parse_dt(row["created_at"]),
+            image_urls=image_urls,
+            audio_summary_url=summary_url,
+            audio_summary_text_en=row.get("audio_summary_text_en") or "",
+            audio_summary_text_kn=row.get("audio_summary_text_kn") or "",
+            cost_breakdown=CostBreakdown.model_validate(row["cost_breakdown"]),
+            findings=resolved_findings,
+        )
+
+
+def create_store(settings: Settings) -> ScanStore:
+    """Create Supabase store when configured, otherwise SQLite + local-disk fallback."""
+    if settings.has_supabase_config:
+        return SupabaseScanStore(settings)
+    return LocalScanStore(
+        db_path=settings.local_db_path,
+        storage_dir=settings.local_storage_dir,
+        public_base_url=settings.public_base_url,
+    )
