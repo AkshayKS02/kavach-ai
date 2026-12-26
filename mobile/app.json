@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "Kavach",
+    "slug": "kavach",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "kavach",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#FAF9F6",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FAF9F6"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.kavach.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Kavach uses your camera to scan shop rental agreements and supplier quotes.",
+        "NSPhotoLibraryUsageDescription": "Kavach accesses your photo library to inspect saved contract images."
+      }
+    },
+    "android": {
+      "package": "com.kavach.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1E3A5F"
+      },
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Kavach to photograph contracts for pre-signing risk checks."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow Kavach to select contract photos from your gallery."
+        }
+      ],
+      "expo-audio"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

@@ -1,0 +1,384 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Alert,
+  Linking,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AppContainer } from '@/components/AppContainer';
+import { PrimaryButton } from '@/components/PrimaryButton';
+import { StatusBadge } from '@/components/StatusBadge';
+import { getStrings } from '@/constants/i18n';
+import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { useApp } from '@/context/AppContext';
+import { useKannadaAudio } from '@/hooks/useKannadaAudio';
+import { buildWhatsAppUrl } from '@/utils/format';
+
+export default function ClauseDetailScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ scanId?: string; findingId?: string }>();
+  const { language, getScanById } = useApp();
+  const s = getStrings(language);
+
+  const report = params.scanId ? getScanById(params.scanId) : undefined;
+  const finding = report?.findings.find((item) => item.id === params.findingId);
+
+  const defaultOffer = finding
+    ? language === 'kn'
+      ? finding.counter_offer_kn
+      : finding.counter_offer_en
+    : '';
+
+  const [draftMessage, setDraftMessage] = useState(defaultOffer);
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setDraftMessage(defaultOffer);
+  }, [defaultOffer]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const audio = useKannadaAudio({
+    audioUrl: finding?.audio_url ?? null,
+    speechText: finding?.explanation_kn ?? '',
+    speechLanguage: 'kn-IN',
+    estimatedDurationSeconds: 18,
+  });
+
+  if (!report || !finding) {
+    return (
+      <AppContainer>
+        <View style={styles.notFoundWrap}>
+          <Text style={[typography.titleLg, styles.notFoundTitle]}>{s.findingNotFound}</Text>
+          <PrimaryButton label={s.returnHome} onPress={() => router.replace('/')} />
+        </View>
+      </AppContainer>
+    );
+  }
+
+  const title = language === 'kn' ? finding.title_kn : finding.title_en;
+  const explanation = language === 'kn' ? finding.explanation_kn : finding.explanation_en;
+  const sectionOneHeading = finding.is_omission
+    ? s.relatedClauseMissing(finding.page_number)
+    : s.foundOnPage(finding.page_number);
+
+  const handleWhatsApp = async () => {
+    const url = buildWhatsAppUrl(draftMessage || defaultOffer);
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+      } else {
+        Alert.alert(s.whatsAppErrorTitle, s.whatsAppErrorBody);
+      }
+    } catch {
+      Alert.alert(s.whatsAppErrorTitle, s.whatsAppErrorBody);
+    }
+  };
+
+  const handleCopy = async () => {
+    await Clipboard.setStringAsync(draftMessage || defaultOffer);
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <AppContainer>
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <Pressable
+          onPress={() => {
+            audio.stop();
+            router.back();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={s.back}
+          style={styles.iconBtn}
+        >
+          <MaterialIcons name="arrow-back" size={24} color={colors.onSurface} />
+        </Pressable>
+        <Text style={[typography.titleLg, styles.headerTitle]} numberOfLines={2}>
+          {title}
+        </Text>
+      </View>
+
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: layout.detailFooterClearance + insets.bottom },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Section 1: Source Clause (Dynamic heading for omission vs detected clause) */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[typography.titleMd, styles.cardHeading]}>
+              {sectionOneHeading}
+            </Text>
+            <StatusBadge variant="verified" label={s.ruleEngineVerified} />
+          </View>
+
+          <View style={styles.quoteBox}>
+            {finding.verbatim_quote.trim().length > 0 ? (
+              <Text style={[typography.bodyMd, styles.quoteText]}>
+                <Text style={styles.quoteHighlight}>{finding.verbatim_quote}</Text>
+              </Text>
+            ) : (
+              <Text style={[typography.bodyMd, styles.noQuoteText]}>
+                {s.noAnchorQuote}
+              </Text>
+            )}
+          </View>
+
+          {finding.statutory_ref ? (
+            <View style={styles.statutoryRow}>
+              <MaterialIcons name="gavel" size={16} color={colors.onWarningContainer} />
+              <Text style={[typography.labelSm, styles.statutoryText]}>
+                {`${s.statutoryRefLabel}: ${finding.statutory_ref}`}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+
+        {/* Section 2: Plain Explanation + Kannada Audio Button */}
+        <View style={styles.card}>
+          <Text style={[typography.titleMd, styles.cardHeading]}>
+            {s.plainExplanation}
+          </Text>
+          <Text style={[typography.bodyMd, styles.explanationText]}>
+            {explanation}
+          </Text>
+          <PrimaryButton
+            label={
+              audio.isPlaying
+                ? s.pauseKannadaExplanation
+                : s.playKannadaExplanation
+            }
+            icon={audio.isPlaying ? 'pause' : 'volume-up'}
+            onPress={audio.toggle}
+          />
+        </View>
+
+        {/* Section 3: Editable Polite Counter-Offer */}
+        <View style={styles.card}>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[typography.titleMd, styles.cardHeading]}>
+              {s.politeCounterOffer}
+            </Text>
+            {draftMessage !== defaultOffer ? (
+              <Pressable
+                onPress={() => setDraftMessage(defaultOffer)}
+                accessibilityRole="button"
+                accessibilityLabel={s.resetDraft}
+                style={styles.resetBtn}
+              >
+                <Text style={[typography.labelSm, styles.resetText]}>
+                  {s.resetDraft}
+                </Text>
+              </Pressable>
+            ) : (
+              <Text style={[typography.labelSm, styles.hintText]}>
+                {s.tapToEdit}
+              </Text>
+            )}
+          </View>
+
+          <TextInput
+            value={draftMessage}
+            onChangeText={setDraftMessage}
+            multiline
+            numberOfLines={5}
+            textAlignVertical="top"
+            accessibilityLabel={s.politeCounterOffer}
+            style={[typography.bodyMd, styles.textArea]}
+          />
+        </View>
+
+        <Text style={[typography.labelSm, styles.disclaimer]}>
+          {s.commercialFlagDisclaimer}
+        </Text>
+      </ScrollView>
+
+      {/* Fixed Bottom Sticky Footer */}
+      <View
+        style={[
+          styles.footer,
+          { paddingBottom: Math.max(spacing.gutterMd, insets.bottom) },
+        ]}
+      >
+        <View style={styles.footerInner}>
+          <PrimaryButton
+            label={s.sendWhatsApp}
+            icon="chat"
+            variant="whatsapp"
+            onPress={handleWhatsApp}
+          />
+          <PrimaryButton
+            label={copied ? s.messageCopied : s.copyMessage}
+            icon={copied ? 'check' : 'content-copy'}
+            variant="ghost"
+            onPress={handleCopy}
+          />
+        </View>
+      </View>
+    </AppContainer>
+  );
+}
+
+const styles = StyleSheet.create({
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.gutterXs,
+    paddingHorizontal: spacing.pageMargin,
+    paddingTop: spacing.gutterMd,
+    paddingBottom: spacing.gutterSm,
+    backgroundColor: colors.surface,
+    borderBottomWidth: layout.borderWidth,
+    borderBottomColor: colors.outlineVariant,
+  },
+  iconBtn: {
+    width: layout.minTouchTarget,
+    height: layout.minTouchTarget,
+    borderRadius: radii.full,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: -spacing.gutterSm,
+  },
+  headerTitle: {
+    color: colors.onSurface,
+    flex: 1,
+  },
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    paddingHorizontal: spacing.pageMargin,
+    paddingTop: spacing.gutterLg,
+    gap: spacing.gutterLg,
+  },
+  card: {
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.outlineVariant,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    gap: spacing.gutterMd,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.gutterSm,
+  },
+  cardHeading: {
+    color: colors.onSurface,
+    flexShrink: 1,
+  },
+  quoteBox: {
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.outlineVariant,
+    borderRadius: radii.md,
+    padding: spacing.gutterMd,
+  },
+  quoteText: {
+    color: colors.onWarningContainer,
+  },
+  quoteHighlight: {
+    backgroundColor: colors.warningContainer,
+    color: colors.onWarningContainer,
+  },
+  noQuoteText: {
+    color: colors.onSurfaceVariant,
+  },
+  statutoryRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.gutterSm,
+    backgroundColor: colors.warningContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.warning,
+    borderRadius: radii.md,
+    padding: spacing.gutterSm,
+  },
+  statutoryText: {
+    color: colors.onWarningContainer,
+    flex: 1,
+  },
+  explanationText: {
+    color: colors.onSurfaceVariant,
+  },
+  hintText: {
+    color: colors.onSurfaceVariant,
+  },
+  resetBtn: {
+    minHeight: 32,
+    paddingHorizontal: spacing.gutterSm,
+    justifyContent: 'center',
+  },
+  resetText: {
+    color: colors.primary,
+  },
+  textArea: {
+    minHeight: 120,
+    backgroundColor: colors.surface,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.outlineVariant,
+    borderRadius: radii.md,
+    padding: spacing.gutterMd,
+    color: colors.onSurface,
+  },
+  disclaimer: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+    fontWeight: '400',
+  },
+  footer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    backgroundColor: colors.surfaceContainer,
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.outlineVariant,
+    paddingHorizontal: spacing.pageMargin,
+    paddingTop: spacing.gutterMd,
+  },
+  footerInner: {
+    width: '100%',
+    maxWidth: layout.maxContentWidth,
+    gap: spacing.gutterXs,
+  },
+  notFoundWrap: {
+    flex: 1,
+    padding: spacing.pageMargin,
+    justifyContent: 'center',
+    gap: spacing.gutterLg,
+  },
+  notFoundTitle: {
+    color: colors.onSurface,
+    textAlign: 'center',
+  },
+});
