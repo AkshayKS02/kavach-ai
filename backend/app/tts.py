@@ -102,7 +102,8 @@ def synthesize_kannada(
         if not isinstance(audios, list) or not audios or not isinstance(audios[0], str):
             logger.warning("Sarvam TTS response missing audio payload")
             return TtsResult(audio_bytes=None, is_mock=False)
-        audio_bytes = base64.b64decode(audios[0], validate=True)
+        audio_b64 = "".join(audios[0].split())
+        audio_bytes = base64.b64decode(audio_b64, validate=True)
         if not audio_bytes or len(audio_bytes) > MAX_AUDIO_BYTES:
             logger.warning("Sarvam TTS audio payload empty or exceeds size limit")
             return TtsResult(audio_bytes=None, is_mock=False)

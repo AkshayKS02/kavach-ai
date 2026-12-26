@@ -471,3 +471,201 @@ def test_local_store_path_traversal_guard(tmp_path: Path) -> None:
     assert store.resolve_media_path("unknown-bucket", "dev-1", "scan-1", "a.jpg") is None
     assert store.resolve_media_path("scan-images", "../dev", "scan-1", "a.jpg") is None
     assert store.resolve_media_path("scan-images", "dev-1", "scan-1", "../../secret.db") is None
+
+
+def test_local_store_orders_newest_first_and_scopes_devices(tmp_path: Path) -> None:
+    page = _make_sharp_jpeg()
+    with _build_test_client(tmp_path) as client:
+        r1 = client.post(
+            "/api/scan",
+            files=[("files[]", ("p1.jpg", page, "image/jpeg"))],
+            data={
+                "device_id": "dev-order",
+                "doc_type": DocType.SHOP_LEASE.value,
+                "business_profile": BusinessProfile.UDYAM_MICRO.value,
+            },
+        )
+        r2 = client.post(
+            "/api/scan",
+            files=[("files[]", ("p2.jpg", page, "image/jpeg"))],
+            data={
+                "device_id": "dev-order",
+                "doc_type": DocType.SUPPLIER_QUOTE.value,
+                "business_profile": BusinessProfile.UDYAM_MICRO.value,
+            },
+        )
+        assert r1.status_code == 200 and r2.status_code == 200
+        id1, id2 = r1.json()["id"], r2.json()["id"]
+
+        listed = client.get("/api/scans", params={"device_id": "dev-order"}).json()
+        assert [row["id"] for row in listed] == [id2, id1]
+        assert client.get("/api/scans", params={"device_id": "dev-empty"}).json() == []
+
+
+def test_extractor_sanitizes_float_bbox_and_out_of_range_page() -> None:
+    from app.extractor import _EvidenceItem, _sanitize_evidence
+
+    evidence = _sanitize_evidence(
+        [
+            _EvidenceItem(
+                key="Rent",
+                page_number=1,
+                verbatim_quote="  Rs. 25,000/-  ",
+                bbox=[100.4, 50.6, 200.2, 900.9],
+                is_handwritten_override=True,
+            ),
+            _EvidenceItem(
+                key="BadBox",
+                page_number=99,
+                verbatim_quote="   ",
+                bbox=[500.0, 100.0, 100.0, 200.0],
+            ),
+        ],
+        max_page=2,
+    )
+    assert evidence["rent"].page_number == 1
+    assert evidence["rent"].verbatim_quote == "Rs. 25,000/-"
+    assert evidence["rent"].bbox == [100, 51, 200, 901]
+    assert evidence["badbox"].page_number is None
+    assert evidence["badbox"].verbatim_quote is None
+    assert evidence["badbox"].bbox is None
+
+
+def test_tts_live_success_payload_and_multiline_base64(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    wav_bytes = build_minimal_silent_wav()
+    b64 = base64.b64encode(wav_bytes).decode("ascii")
+    multiline_b64 = b64[:20] + "\n" + b64[20:]
+    captured: dict[str, object] = {}
+
+    class _FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, object]:
+            return {"audios": [multiline_b64]}
+
+    def _fake_post(self, url, json=None, headers=None, **kwargs):  # noqa: ANN001
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        return _FakeResponse()
+
+    monkeypatch.setattr(httpx.Client, "post", _fake_post)
+    res = synthesize_kannada(
+        "ನಮಸ್ಕಾರ",
+        Settings(mock_ai=False, sarvam_api_key="dummy-non-live-key"),
+    )
+    assert res.is_mock is False
+    assert res.audio_bytes == wav_bytes
+    assert captured["json"]["model"] == "bulbul:v4-flash"
+    assert captured["json"]["target_language_code"] == "kn-IN"
+
+
+def test_supabase_store_signs_keys_and_scopes_device() -> None:
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    import uuid
+
+    from app.db import PreparedBlob, SupabaseScanStore
+    from app.schemas import CostBreakdown
+
+    uploaded: list[tuple[str, str]] = []
+    rows_db: list[dict[str, object]] = []
+
+    class _FakeBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def upload(self, path: str, file: bytes, file_options: dict[str, str]) -> None:
+            _ = (file, file_options)
+            uploaded.append((self.name, path))
+
+        def create_signed_url(self, path: str, ttl: int) -> dict[str, str]:
+            return {"signedURL": f"https://signed.local/{self.name}/{path}?ttl={ttl}"}
+
+    class _FakeStorage:
+        def from_(self, bucket: str) -> _FakeBucket:
+            return _FakeBucket(bucket)
+
+    class _FakeQuery:
+        def __init__(self) -> None:
+            self._filters: dict[str, object] = {}
+            self._insert_row: dict[str, object] | None = None
+
+        def insert(self, row: dict[str, object]) -> "_FakeQuery":
+            self._insert_row = row
+            return self
+
+        def select(self, _cols: str) -> "_FakeQuery":
+            return self
+
+        def eq(self, key: str, val: object) -> "_FakeQuery":
+            self._filters[key] = val
+            return self
+
+        def order(self, _col: str, desc: bool = False) -> "_FakeQuery":
+            _ = desc
+            return self
+
+        def execute(self) -> SimpleNamespace:
+            if self._insert_row is not None:
+                rows_db.append(self._insert_row)
+                return SimpleNamespace(data=[self._insert_row])
+            matched = [
+                r
+                for r in rows_db
+                if all(r.get(k) == v for k, v in self._filters.items())
+            ]
+            return SimpleNamespace(data=matched)
+
+    class _FakeClient:
+        storage = _FakeStorage()
+
+        def table(self, _name: str) -> _FakeQuery:
+            return _FakeQuery()
+
+    store = object.__new__(SupabaseScanStore)
+    store._client = _FakeClient()
+    store._signed_url_ttl = 600
+
+    scan_id = str(uuid.uuid4())
+    report = ScanReport(
+        id=scan_id,
+        device_id="dev-owner",
+        title="Test Supabase Scan",
+        doc_type=DocType.SUPPLIER_QUOTE,
+        business_profile=BusinessProfile.UDYAM_MICRO,
+        created_at=datetime.now(timezone.utc),
+        image_urls=[],
+        audio_summary_url=None,
+        audio_summary_text_en="Summary",
+        audio_summary_text_kn="ಸಾರಾಂಶ",
+        cost_breakdown=CostBreakdown(
+            printed_monthly_cost=10000,
+            true_monthly_cost=10000,
+            currency="INR",
+            add_ons=[],
+        ),
+        findings=[],
+    )
+
+    saved = store.save_scan(
+        report=report,
+        image_blobs=[PreparedBlob(data=b"img", content_type="image/jpeg", extension="jpg")],
+        summary_audio=PreparedBlob(data=b"wav", content_type="audio/wav", extension="wav"),
+        finding_audios={},
+    )
+    # DB stores object keys, NOT expiring signed URLs.
+    assert rows_db[0]["image_urls"] == [f"dev-owner/{scan_id}/page-1.jpg"]
+    assert rows_db[0]["audio_summary_url"] == f"dev-owner/{scan_id}/summary-kn.wav"
+    assert saved.image_urls[0].startswith("https://signed.local/scan-images/")
+    assert saved.audio_summary_url.startswith("https://signed.local/kannada-audio/")
+
+    # Cross-device & non-UUID reads return None.
+    assert store.get_scan(scan_id, "dev-owner") is not None
+    assert store.get_scan(scan_id, "dev-other") is None
+    assert store.get_scan("not-a-uuid", "dev-owner") is None
+    assert len(store.list_scans("dev-owner")) == 1
+    assert store.list_scans("dev-other") == []

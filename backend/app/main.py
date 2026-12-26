@@ -208,36 +208,43 @@ def create_app(
 
         image_inputs: list[ImageInput] = []
         image_blobs: list[PreparedBlob] = []
-        for idx, upload in enumerate(uploads, start=1):
-            raw_bytes = await _read_upload_limited(upload, max_bytes=MAX_IMAGE_BYTES)
-            try:
-                # Validate decodability & collect metadata without blocking blurry "Scan Anyway".
-                legibility = check_legibility_bytes(raw_bytes, page_number=idx)
-                logger.info(
-                    "Scan page %d legibility=%s blur=%.2f",
-                    idx,
-                    legibility.is_legible,
-                    legibility.blur_score,
-                )
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Page {idx} is not a valid readable image: {exc}",
-                ) from exc
+        try:
+            for idx, upload in enumerate(uploads, start=1):
+                raw_bytes = await _read_upload_limited(upload, max_bytes=MAX_IMAGE_BYTES)
+                try:
+                    # Validate decodability & collect metadata without blocking blurry "Scan Anyway".
+                    legibility = check_legibility_bytes(raw_bytes, page_number=idx)
+                    logger.info(
+                        "Scan page %d legibility=%s blur=%.2f",
+                        idx,
+                        legibility.is_legible,
+                        legibility.blur_score,
+                    )
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Page {idx} is not a valid readable image: {exc}",
+                    ) from exc
 
-            try:
-                blob = compress_image_for_storage(raw_bytes)
-            except (ValueError, StorageError) as exc:
-                raise HTTPException(status_code=400, detail=f"Page {idx} image error.") from exc
+                try:
+                    blob = compress_image_for_storage(raw_bytes)
+                except (ValueError, StorageError) as exc:
+                    raise HTTPException(status_code=400, detail=f"Page {idx} image error.") from exc
 
-            image_blobs.append(blob)
-            image_inputs.append(
-                ImageInput(
-                    data=blob.data,
-                    content_type=blob.content_type,
-                    page_number=idx,
+                image_blobs.append(blob)
+                image_inputs.append(
+                    ImageInput(
+                        data=blob.data,
+                        content_type=blob.content_type,
+                        page_number=idx,
+                    )
                 )
-            )
+        finally:
+            for upload in uploads:
+                try:
+                    await upload.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
         try:
             extracted = extract_document(image_inputs, doc_type=doc_type, settings=active_settings)

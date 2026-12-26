@@ -74,7 +74,7 @@ class _EvidenceItem(BaseModel):
     key: str
     page_number: Optional[int] = None
     verbatim_quote: Optional[str] = None
-    bbox: Optional[list[int]] = None
+    bbox: Optional[list[float]] = None
     is_handwritten_override: bool = False
     printed_value: Optional[str] = None
     handwritten_value: Optional[str] = None
@@ -161,6 +161,16 @@ _QUOTE_PROMPT = (
 def _sanitize_bbox(raw: Any) -> Optional[list[int]]:
     if raw is None:
         return None
+    if isinstance(raw, (list, tuple)) and len(raw) == 4:
+        normalized: list[int] = []
+        valid_nums = True
+        for item in raw:
+            if isinstance(item, bool) or not isinstance(item, (int, float)) or not math.isfinite(item):
+                valid_nums = False
+                break
+            normalized.append(int(round(item)))
+        if valid_nums:
+            raw = normalized
     try:
         return validate_normalized_bbox(raw)
     except ValueError:
