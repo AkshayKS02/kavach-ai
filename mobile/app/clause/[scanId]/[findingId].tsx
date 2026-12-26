@@ -39,12 +39,23 @@ export default function ClauseDetailScreen() {
     : '';
 
   const [draftMessage, setDraftMessage] = useState(defaultOffer);
+  const [isDirty, setIsDirty] = useState(false);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevFindingIdRef = useRef<string | undefined>(finding?.id);
 
   useEffect(() => {
-    setDraftMessage(defaultOffer);
-  }, [defaultOffer]);
+    if (prevFindingIdRef.current !== finding?.id) {
+      prevFindingIdRef.current = finding?.id;
+      setDraftMessage(defaultOffer);
+      setIsDirty(false);
+      return;
+    }
+    // Preserve user counter-offer edits when toggling EN/KN.
+    if (!isDirty) {
+      setDraftMessage(defaultOffer);
+    }
+  }, [defaultOffer, finding?.id, isDirty]);
 
   useEffect(() => {
     return () => {
@@ -74,9 +85,15 @@ export default function ClauseDetailScreen() {
 
   const title = language === 'kn' ? finding.title_kn : finding.title_en;
   const explanation = language === 'kn' ? finding.explanation_kn : finding.explanation_en;
-  const sectionOneHeading = finding.is_omission
-    ? s.relatedClauseMissing(finding.page_number)
-    : s.foundOnPage(finding.page_number);
+  const trimmedQuote = finding.verbatim_quote?.trim() ?? '';
+  const sectionOneHeading =
+    finding.page_number !== null
+      ? finding.is_omission
+        ? s.relatedClauseMissing(finding.page_number)
+        : s.foundOnPage(finding.page_number)
+      : finding.is_omission
+        ? s.termMissingNoPage
+        : s.detectedFindingNoPage;
 
   const handleWhatsApp = async () => {
     const url = buildWhatsAppUrl(draftMessage || defaultOffer);
@@ -138,9 +155,9 @@ export default function ClauseDetailScreen() {
           </View>
 
           <View style={styles.quoteBox}>
-            {finding.verbatim_quote.trim().length > 0 ? (
+            {trimmedQuote.length > 0 ? (
               <Text style={[typography.bodyMd, styles.quoteText]}>
-                <Text style={styles.quoteHighlight}>{finding.verbatim_quote}</Text>
+                <Text style={styles.quoteHighlight}>{trimmedQuote}</Text>
               </Text>
             ) : (
               <Text style={[typography.bodyMd, styles.noQuoteText]}>
@@ -148,6 +165,17 @@ export default function ClauseDetailScreen() {
               </Text>
             )}
           </View>
+
+          {finding.is_handwritten_override || finding.needs_human_review ? (
+            <View style={styles.metaBadgesRow}>
+              {finding.is_handwritten_override ? (
+                <StatusBadge variant="warning" label={s.handwrittenOverrideBadge} />
+              ) : null}
+              {finding.needs_human_review ? (
+                <StatusBadge variant="warning" label={s.caReviewBadge} />
+              ) : null}
+            </View>
+          ) : null}
 
           {finding.statutory_ref ? (
             <View style={styles.statutoryRow}>
@@ -184,9 +212,12 @@ export default function ClauseDetailScreen() {
             <Text style={[typography.titleMd, styles.cardHeading]}>
               {s.politeCounterOffer}
             </Text>
-            {draftMessage !== defaultOffer ? (
+            {isDirty || draftMessage !== defaultOffer ? (
               <Pressable
-                onPress={() => setDraftMessage(defaultOffer)}
+                onPress={() => {
+                  setDraftMessage(defaultOffer);
+                  setIsDirty(false);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel={s.resetDraft}
                 style={styles.resetBtn}
@@ -204,7 +235,10 @@ export default function ClauseDetailScreen() {
 
           <TextInput
             value={draftMessage}
-            onChangeText={setDraftMessage}
+            onChangeText={(text) => {
+              setDraftMessage(text);
+              setIsDirty(true);
+            }}
             multiline
             numberOfLines={5}
             textAlignVertical="top"
@@ -311,6 +345,11 @@ const styles = StyleSheet.create({
   },
   noQuoteText: {
     color: colors.onSurfaceVariant,
+  },
+  metaBadgesRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.gutterSm,
   },
   statutoryRow: {
     flexDirection: 'row',

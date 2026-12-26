@@ -1,4 +1,4 @@
-import type { BBox, Language } from '@/types/api';
+import type { BBox, Language } from '../types/api';
 
 /**
  * Formats an integer/numeric value with Indian comma grouping (e.g. 250000 -> "₹2,50,000").
@@ -70,12 +70,88 @@ export function bboxToSvgRect(bbox: BBox): NormalizedRect {
   const xMin = clamp(bbox[1]);
   const yMax = clamp(bbox[2]);
   const xMax = clamp(bbox[3]);
+  const minDim = 40;
+  const rawWidth = Math.max(minDim, xMax - xMin);
+  const rawHeight = Math.max(minDim, yMax - yMin);
+  const x = Math.min(xMin, 1000 - rawWidth);
+  const y = Math.min(yMin, 1000 - rawHeight);
   return {
-    x: xMin,
-    y: yMin,
-    width: Math.max(40, xMax - xMin),
-    height: Math.max(40, yMax - yMin),
+    x: Math.max(0, x),
+    y: Math.max(0, y),
+    width: Math.min(1000, rawWidth),
+    height: Math.min(1000, rawHeight),
   };
+}
+
+export interface PixelRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Computes the rendered image/document rectangle inside a container frame
+ * when preserving aspect ratio (equivalent to resizeMode="contain").
+ */
+export function computeContainedRect(
+  frameWidth: number,
+  frameHeight: number,
+  contentAspectRatio: number
+): PixelRect {
+  const safeFrameW = Math.max(1, frameWidth);
+  const safeFrameH = Math.max(1, frameHeight);
+  const safeAspect = contentAspectRatio > 0 ? contentAspectRatio : 1;
+  const frameAspect = safeFrameW / safeFrameH;
+
+  if (frameAspect > safeAspect) {
+    const height = safeFrameH;
+    const width = height * safeAspect;
+    return {
+      left: (safeFrameW - width) / 2,
+      top: 0,
+      width,
+      height,
+    };
+  }
+
+  const width = safeFrameW;
+  const height = width / safeAspect;
+  return {
+    left: 0,
+    top: (safeFrameH - height) / 2,
+    width,
+    height,
+  };
+}
+
+/**
+ * Converts a normalized 0..1000 bbox inside contentRect into a pixel hit target
+ * with minimum touch size, clamped strictly within [0, frameWidth] x [0, frameHeight].
+ */
+export function clampHitTarget(
+  bbox: BBox,
+  contentRect: PixelRect,
+  frameWidth: number,
+  frameHeight: number,
+  minTouchSize: number
+): PixelRect {
+  const rect = bboxToSvgRect(bbox);
+  const safeFrameW = Math.max(minTouchSize, frameWidth);
+  const safeFrameH = Math.max(minTouchSize, frameHeight);
+
+  const rawWidth = (rect.width / 1000) * contentRect.width;
+  const rawHeight = (rect.height / 1000) * contentRect.height;
+  const width = Math.min(safeFrameW, Math.max(minTouchSize, rawWidth));
+  const height = Math.min(safeFrameH, Math.max(minTouchSize, rawHeight));
+
+  const rawLeft = contentRect.left + (rect.x / 1000) * contentRect.width;
+  const rawTop = contentRect.top + (rect.y / 1000) * contentRect.height;
+
+  const left = Math.max(0, Math.min(safeFrameW - width, rawLeft));
+  const top = Math.max(0, Math.min(safeFrameH - height, rawTop));
+
+  return { left, top, width, height };
 }
 
 export function isValidPlayableUrl(url: string | null | undefined): url is string {

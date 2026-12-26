@@ -1,6 +1,6 @@
 /**
- * TypeScript API contract strictly matching PRD.md Locked API Contract.
- * Do NOT add undocumented fields to API response interfaces.
+ * TypeScript API contract matching PRD.md + Wave 1 owner audit reconciliation
+ * (nullable page_number / verbatim_quote, optional metadata flags, locked StatusBadge union).
  */
 
 export type DocType = 'shop_lease' | 'supplier_quote';
@@ -22,6 +22,8 @@ export type ProblemQuadrant =
 
 export type FindingCategory = 'walk_away_trap' | 'missing_clause' | 'negotiate';
 
+export type StatusBadge = 'critical' | 'warning' | 'safe';
+
 /** Normalized [y_min, x_min, y_max, x_max] coordinates in 0..1000 range. */
 export type BBox = [number, number, number, number];
 
@@ -39,6 +41,10 @@ export interface CostAddOn {
   amount: number;
 }
 
+/**
+ * For shop_lease, printed_monthly_cost / true_monthly_cost hold monthly figures.
+ * For one-off supplier_quote, they hold total quote value (do NOT label as "/mo").
+ */
 export interface CostBreakdown {
   printed_monthly_cost: number;
   true_monthly_cost: number;
@@ -56,13 +62,15 @@ export interface Finding {
   summary_kn: string;
   explanation_en: string;
   explanation_kn: string;
-  page_number: number;
-  verbatim_quote: string;
+  page_number: number | null;
+  verbatim_quote: string | null;
   bbox: BBox | null;
   statutory_ref: string | null;
   counter_offer_en: string;
   counter_offer_kn: string;
   audio_url: string | null;
+  is_handwritten_override?: boolean;
+  needs_human_review?: boolean;
 }
 
 export interface ScanReport {
@@ -88,7 +96,7 @@ export interface ScanSummary {
   walk_away_count: number;
   missing_count: number;
   true_monthly_cost: number;
-  status_badge: string;
+  status_badge: StatusBadge;
 }
 
 /* -------------------------------------------------------------------------- */

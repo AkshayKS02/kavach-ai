@@ -1,4 +1,5 @@
-import type { LegibilityResponse, ScanReport, ScanSummary } from '@/types/api';
+import type { LegibilityResponse, ScanReport, ScanSummary } from '../types/api';
+import { computeStatusBadge } from '../utils/status';
 
 /**
  * Placeholder anonymous device identifier used in mock mode (Task 2).
@@ -44,16 +45,16 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
     image_urls: [],
     audio_summary_url: null,
     audio_summary_text_en:
-      'Warning: This shop lease shows ₹25,000 rent (handwritten override from ₹22,000), but your true monthly cost is ₹31,450 after ₹3,500 maintenance and ₹2,950 locked deposit cost. We found 2 walk-away traps and 3 missing clauses. Ask for a 15-day deposit refund deadline before signing.',
+      'Warning: This shop lease shows ₹25,000 rent (handwritten override from ₹22,000), but your true monthly cost is ₹31,000 after ₹3,500 maintenance and ₹2,500 locked deposit cost (12%/yr on ₹2,50,000). We found 2 walk-away traps and 3 missing clauses. Ask for a 15-day deposit refund deadline before signing.',
     audio_summary_text_kn:
-      'ಎಚ್ಚರಿಕೆ: ಈ ಅಂಗಡಿ ಬಾಡಿಗೆ ಒಪ್ಪಂದದಲ್ಲಿ ₹25,000 ಬಾಡಿಗೆ (ಕೈಬರಹದಲ್ಲಿ ₹22,000 ರಿಂದ ತಿದ್ದುಪಡಿ) ತೋರಿಸಲಾಗಿದೆ, ಆದರೆ ₹3,500 ನಿರ್ವಹಣಾ ಶುಲ್ಕ ಮತ್ತು ₹2,950 ಠೇವಣಿ ಬಡ್ಡಿ ವೆಚ್ಚ ಸೇರಿದರೆ ನಿಜವಾದ ಮಾಸಿಕ ವೆಚ್ಚ ₹31,450 ಆಗುತ್ತದೆ. 2 ದೊಡ್ಡ ಅಪಾಯಗಳು ಮತ್ತು 3 ಬಿಟ್ಟುಹೋದ ಷರತ್ತುಗಳು ಕಂಡುಬಂದಿವೆ. ಸಹಿ ಹಾಕುವ ಮೊದಲು 15 ದಿನಗಳ ಠೇವಣಿ ಮರುಪಾವತಿ ನಿಯಮ ಸೇರಿಸಲು ಕೇಳಿ.',
+      'ಎಚ್ಚರಿಕೆ: ಈ ಅಂಗಡಿ ಬಾಡಿಗೆ ಒಪ್ಪಂದದಲ್ಲಿ ₹25,000 ಬಾಡಿಗೆ (ಕೈಬರಹದಲ್ಲಿ ₹22,000 ರಿಂದ ತಿದ್ದುಪಡಿ) ತೋರಿಸಲಾಗಿದೆ, ಆದರೆ ₹3,500 ನಿರ್ವಹಣಾ ಶುಲ್ಕ ಮತ್ತು ₹2,500 ಠೇವಣಿ ಬಡ್ಡಿ ವೆಚ್ಚ (₹2,50,000 ಮೇಲೆ ವಾರ್ಷಿಕ 12%) ಸೇರಿದರೆ ನಿಜವಾದ ಮಾಸಿಕ ವೆಚ್ಚ ₹31,000 ಆಗುತ್ತದೆ. 2 ದೊಡ್ಡ ಅಪಾಯಗಳು ಮತ್ತು 3 ಬಿಟ್ಟುಹೋದ ಷರತ್ತುಗಳು ಕಂಡುಬಂದಿವೆ. ಸಹಿ ಹಾಕುವ ಮೊದಲು 15 ದಿನಗಳ ಠೇವಣಿ ಮರುಪಾವತಿ ನಿಯಮ ಸೇರಿಸಲು ಕೇಳಿ.',
     cost_breakdown: {
       printed_monthly_cost: 25000,
-      true_monthly_cost: 31450,
+      true_monthly_cost: 31000,
       currency: 'INR',
       add_ons: [
         { label: '+₹3,500 CAM', amount: 3500 },
-        { label: '+₹2,950 locked deposit cost', amount: 2950 },
+        { label: '+₹2,500 locked deposit cost', amount: 2500 },
       ],
     },
     findings: [
@@ -120,6 +121,7 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
           '3. Monthly Rent: Rs. 25,000/- [handwritten over printed Rs. 22,000/-] with 15% escalation upon renewal every 11 months.',
         bbox: [220, 62, 390, 938],
         statutory_ref: null,
+        is_handwritten_override: true,
         counter_offer_en:
           'Sir, since we are taking a long-term view for the bakery, could we cap the renewal escalation at 7% instead of 15% and initial both sides next to the updated ₹25,000 figure?',
         counter_offer_kn:
@@ -139,7 +141,7 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
         explanation_kn:
           'ಬೇಕರಿಗೆ ಹೆಚ್ಚಿನ ವಿದ್ಯುತ್ ಬಳಕೆ ಇರುತ್ತದೆ. ನೈಜ BESCOM ಬಿಲ್ ದರ ಮತ್ತು ಆರಂಭಿಕ ಮೀಟರ್ ರೀಡಿಂಗ್ ಬರೆಯದಿದ್ದರೆ ಹೆಚ್ಚುವರಿ ವಿದ್ಯುತ್ ಶುಲ್ಕದ ವಿವಾದ ಬರಬಹುದು.',
         page_number: 2,
-        verbatim_quote: '',
+        verbatim_quote: null,
         bbox: null,
         statutory_ref: null,
         counter_offer_en:
@@ -157,13 +159,14 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
         summary_en: 'Does not specify whether ₹25,000 rent includes or excludes GST.',
         summary_kn: '₹25,000 ಬಾಡಿಗೆಯಲ್ಲಿ GST ಸೇರಿದೆಯೇ ಅಥವಾ ಪ್ರತ್ಯೇಕವೇ ಎಂದು ಬರೆದಿಲ್ಲ.',
         explanation_en:
-          'The agreement does not say whether commercial GST applies or is already included in the stated rent. Clarifying this now prevents an unexpected 18% invoice later (confirm GST status with your CA).',
+          'The agreement does not say whether commercial GST applies or is already included in the stated rent. Clarifying this now prevents an unexpected GST invoice later (confirm GST status with your CA).',
         explanation_kn:
-          'ಬಾಡಿಗೆಗೆ GST ಅನ್ವಯಿಸುತ್ತದೆಯೇ ಅಥವಾ ಸೇರಿದೆಯೇ ಎಂದು ಒಪ್ಪಂದದಲ್ಲಿ ಬರೆದಿಲ್ಲ. ಈಗಲೇ ಸ್ಪಷ್ಟಪಡಿಸಿಕೊಂಡರೆ ಮುಂದೆ ಅನಿರೀಕ್ಷಿತ 18% ಬಿಲ್ ತಪ್ಪಿಸಬಹುದು (ನಿಮ್ಮ CA ಜೊತೆ ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ).',
+          'ಬಾಡಿಗೆಗೆ GST ಅನ್ವಯಿಸುತ್ತದೆಯೇ ಅಥವಾ ಸೇರಿದೆಯೇ ಎಂದು ಒಪ್ಪಂದದಲ್ಲಿ ಬರೆದಿಲ್ಲ. ಈಗಲೇ ಸ್ಪಷ್ಟಪಡಿಸಿಕೊಂಡರೆ ಮುಂದೆ ಅನಿರೀಕ್ಷಿತ GST ಬಿಲ್ ತಪ್ಪಿಸಬಹುದು (ನಿಮ್ಮ CA ಜೊತೆ ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ).',
         page_number: 2,
-        verbatim_quote: '',
+        verbatim_quote: null,
         bbox: null,
         statutory_ref: null,
+        needs_human_review: true,
         counter_offer_en:
           'Sir, just to avoid confusion on monthly bills, could we confirm in writing whether GST is applicable and if the ₹25,000 rent is inclusive or exclusive of GST?',
         counter_offer_kn:
@@ -187,9 +190,9 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
       'ವಾಣಿಜ್ಯ ಅಪಾಯ ಸೂಚನೆ: ಶ್ರೀ ಲಕ್ಷ್ಮಿ ಪ್ಯಾಕೇಜಿಂಗ್ ಕೊಟೇಶನ್‌ನಲ್ಲಿ Net 90 ಪಾವತಿ ಅವಧಿ ಇದೆ ಮತ್ತು GST ಅಥವಾ ಹಾನಿಯಾದ ಸರಕು ವಾಪಸ್ ನಿಯಮ ಇಲ್ಲ. MSMED ಸೆಕ್ಷನ್ 15 ರಡಿ ಅರ್ಹ ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಪೂರೈಕೆದಾರರಿಗೆ ಲಿಖಿತ ಒಪ್ಪಂದದಲ್ಲೂ 45 ದಿನಗಳ ಮಿತಿ ಇದೆ (ಲಿಖಿತ ಒಪ್ಪಂದ ಇಲ್ಲದಿದ್ದರೆ 15 ದಿನ). ಪೂರೈಕೆದಾರರ ಉದ್ಯಮ್ ಅರ್ಹತೆಯನ್ನು ನಿಮ್ಮ CA ಜೊತೆ ಪರಿಶೀಲಿಸಿ.',
     cost_breakdown: {
       printed_monthly_cost: 42000,
-      true_monthly_cost: 49560,
+      true_monthly_cost: 42000,
       currency: 'INR',
-      add_ons: [{ label: '+₹7,560 est. 18% GST', amount: 7560 }],
+      add_ons: [],
     },
     findings: [
       {
@@ -208,6 +211,7 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
         verbatim_quote: 'Payment Terms: Net 90 days from invoice date. Late balance interest at 24% p.a.',
         bbox: [440, 62, 600, 938],
         statutory_ref: 'MSMED Act, 2006 Sec 15 · Income-tax Act, 2025 Sec 37(2)(g) — CA review advised',
+        needs_human_review: true,
         counter_offer_en:
           'Sir, thank you for the quote. Could you confirm your Udyam registration status and update the payment term to Net 30 or Net 45 days from delivery acceptance so we stay compliant and aligned?',
         counter_offer_kn:
@@ -220,12 +224,12 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
         is_omission: true,
         title_en: 'GST Exclusivity Unspecified',
         title_kn: 'GST ಪ್ರತ್ಯೇಕವೇ ಎಂದು ಸ್ಪಷ್ಟವಿಲ್ಲ',
-        summary_en: 'Quote shows ₹42,000 subtotal without stating if 18% GST is extra.',
-        summary_kn: '₹42,000 ಮೊತ್ತದಲ್ಲಿ 18% GST ಸೇರಿದೆಯೇ ಅಥವಾ ಪ್ರತ್ಯೇಕವೇ ಎಂದು ಬರೆದಿಲ್ಲ.',
+        summary_en: 'Quote shows ₹42,000 subtotal without stating if GST is extra or which rate applies.',
+        summary_kn: '₹42,000 ಮೊತ್ತದಲ್ಲಿ GST ಸೇರಿದೆಯೇ ಅಥವಾ ಯಾವ ದರ ಅನ್ವಯಿಸುತ್ತದೆ ಎಂದು ಬರೆದಿಲ್ಲ.',
         explanation_en:
-          'The quote lists a base amount of ₹42,000 without clarifying whether 18% GST applies on top (+₹7,560). Confirming final landed cost upfront protects your margin.',
+          'The quote lists a base amount of ₹42,000 without specifying whether GST is included or extra, or which HSN/GST rate applies. No GST has been added to the total above yet — confirm the final landed quote before placing your PO.',
         explanation_kn:
-          'ಕೊಟೇಶನ್‌ನಲ್ಲಿ ₹42,000 ಮಾತ್ರ ತೋರಿಸಲಾಗಿದೆ; 18% GST (+₹7,560) ಹೆಚ್ಚುವರಿಯೇ ಎಂದು ಸ್ಪಷ್ಟಪಡಿಸಿಲ್ಲ. ಮೊದಲೇ ಅಂತಿಮ ಬೆಲೆ ತಿಳಿದುಕೊಳ್ಳುವುದು ಉತ್ತಮ.',
+          'ಕೊಟೇಶನ್‌ನಲ್ಲಿ ₹42,000 ಮೂಲ ಮೊತ್ತ ಮಾತ್ರ ತೋರಿಸಲಾಗಿದೆ; GST ಸೇರಿದೆಯೇ ಅಥವಾ ಪ್ರತ್ಯೇಕವೇ ಹಾಗೂ ಯಾವ ದರ ಅನ್ವಯಿಸುತ್ತದೆ ಎಂದು ಸ್ಪಷ್ಟಪಡಿಸಿಲ್ಲ. ಮೇಲಿನ ಮೊತ್ತಕ್ಕೆ GST ಸೇರಿಸಲಾಗಿಲ್ಲ — PO ನೀಡುವ ಮೊದಲು ಅಂತಿಮ ಬೆಲೆ ಖಚಿತಪಡಿಸಿಕೊಳ್ಳಿ.',
         page_number: 1,
         verbatim_quote: 'Total Estimated Value: Rs. 42,000/- (Taxes as applicable at dispatch).',
         bbox: [650, 62, 780, 938],
@@ -248,8 +252,8 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
           'Without a 5–7 day inspection and replacement clause after delivery, you may have to absorb losses for defective packaging lots.',
         explanation_kn:
           'ಸರಕು ತಲುಪಿದ 5–7 ದಿನಗಳೊಳಗೆ ದೋಷಪೂರಿತ ಸರಕು ಬದಲಾಯಿಸುವ ಷರತ್ತು ಇಲ್ಲದಿದ್ದರೆ ನಷ್ಟವನ್ನು ನೀವೇ ಭರಿಸಬೇಕಾಗಬಹುದು.',
-        page_number: 1,
-        verbatim_quote: '',
+        page_number: null,
+        verbatim_quote: null,
         bbox: null,
         statutory_ref: null,
         counter_offer_en:
@@ -310,13 +314,6 @@ export function deriveScanSummary(report: ScanReport): ScanSummary {
   const walkAwayCount = report.findings.filter((f) => f.category === 'walk_away_trap').length;
   const missingCount = report.findings.filter((f) => f.category === 'missing_clause').length;
 
-  let statusBadge = 'safe';
-  if (walkAwayCount >= 2) {
-    statusBadge = 'critical';
-  } else if (walkAwayCount >= 1 || missingCount >= 1) {
-    statusBadge = 'warning';
-  }
-
   return {
     id: report.id,
     title: report.title,
@@ -325,7 +322,7 @@ export function deriveScanSummary(report: ScanReport): ScanSummary {
     walk_away_count: walkAwayCount,
     missing_count: missingCount,
     true_monthly_cost: report.cost_breakdown.true_monthly_cost,
-    status_badge: statusBadge,
+    status_badge: computeStatusBadge(report.findings),
   };
 }
 

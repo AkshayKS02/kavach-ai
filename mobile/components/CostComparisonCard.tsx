@@ -17,11 +17,15 @@ export function CostComparisonCard({
   language,
 }: CostComparisonCardProps) {
   const s = getStrings(language);
-  const printedLabel = docType === 'shop_lease' ? s.printedRent : s.printedQuote;
+  const isLease = docType === 'shop_lease';
+  const heading = isLease ? s.trueEffectiveCost : s.trueEffectiveQuoteCost;
+  const printedLabel = isLease ? s.printedRent : s.printedQuote;
+  const effectiveLabel = isLease ? s.trueMonthlyCost : s.trueQuoteTotal;
+  const hasIncrease = cost.true_monthly_cost > cost.printed_monthly_cost;
 
   return (
     <View style={styles.card}>
-      <Text style={[typography.titleMd, styles.heading]}>{s.trueEffectiveCost}</Text>
+      <Text style={[typography.titleMd, styles.heading]}>{heading}</Text>
 
       <View style={styles.grid}>
         <View style={styles.printedBox}>
@@ -31,9 +35,22 @@ export function CostComparisonCard({
           </Text>
         </View>
 
-        <View style={styles.trueBox}>
-          <Text style={[typography.labelSm, styles.trueLabel]}>{s.trueMonthlyCost}</Text>
-          <Text style={[typography.headlineMd, styles.trueValue, tabularNums]}>
+        <View style={hasIncrease ? styles.trueBoxAlert : styles.printedBox}>
+          <Text
+            style={[
+              typography.labelSm,
+              hasIncrease ? styles.trueLabelAlert : styles.printedLabel,
+            ]}
+          >
+            {effectiveLabel}
+          </Text>
+          <Text
+            style={[
+              typography.headlineMd,
+              hasIncrease ? styles.trueValueAlert : styles.printedValue,
+              tabularNums,
+            ]}
+          >
             {formatINR(cost.true_monthly_cost)}
           </Text>
         </View>
@@ -86,7 +103,7 @@ const styles = StyleSheet.create({
   printedValue: {
     color: colors.onSurface,
   },
-  trueBox: {
+  trueBoxAlert: {
     flex: 1,
     borderRadius: radii.md,
     backgroundColor: colors.errorContainer,
@@ -95,10 +112,10 @@ const styles = StyleSheet.create({
     padding: spacing.gutterMd,
     gap: spacing.gutterXs,
   },
-  trueLabel: {
+  trueLabelAlert: {
     color: colors.onErrorContainer,
   },
-  trueValue: {
+  trueValueAlert: {
     color: colors.onErrorContainer,
   },
   chipsWrap: {

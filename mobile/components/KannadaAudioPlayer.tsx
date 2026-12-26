@@ -1,13 +1,16 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
+import { getStrings } from '@/constants/i18n';
 import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
 import { formatDuration } from '@/utils/format';
+import type { Language } from '@/types/api';
 
 const WAVEFORM_HEIGHTS = [8, 16, 12, 20, 12, 16, 8, 16, 20, 12, 8, 16, 12, 20, 8, 12];
 
 interface KannadaAudioPlayerProps {
   label: string;
+  language: Language;
   isPlaying: boolean;
   progress: number;
   durationSeconds: number;
@@ -18,6 +21,7 @@ interface KannadaAudioPlayerProps {
 
 export function KannadaAudioPlayer({
   label,
+  language,
   isPlaying,
   progress,
   durationSeconds,
@@ -25,6 +29,7 @@ export function KannadaAudioPlayer({
   onToggle,
   subtitle,
 }: KannadaAudioPlayerProps) {
+  const s = getStrings(language);
   const activeBars = Math.round(
     Math.max(0, Math.min(1, progress)) * WAVEFORM_HEIGHTS.length
   );
@@ -38,7 +43,9 @@ export function KannadaAudioPlayer({
         <Pressable
           onPress={onToggle}
           accessibilityRole="button"
-          accessibilityLabel={isPlaying ? `Pause ${label}` : `Play ${label}`}
+          accessibilityLabel={
+            isPlaying ? s.pauseAudioA11y(label) : s.playAudioA11y(label)
+          }
           style={({ pressed }) => [
             styles.playBtn,
             pressed ? styles.playBtnPressed : null,

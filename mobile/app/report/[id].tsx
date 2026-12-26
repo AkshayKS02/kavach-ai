@@ -27,7 +27,11 @@ export default function ReportScreen() {
   const availablePages = useMemo(() => {
     if (!report) return [1];
     const pages = new Set<number>();
-    report.findings.forEach((f) => pages.add(f.page_number));
+    report.findings.forEach((f) => {
+      if (f.page_number !== null) {
+        pages.add(f.page_number);
+      }
+    });
     if (pages.size === 0) pages.add(1);
     return Array.from(pages).sort((a, b) => a - b);
   }, [report]);
@@ -147,6 +151,7 @@ export default function ReportScreen() {
         {/* 1: Sticky Kannada Audio Summary Player */}
         <KannadaAudioPlayer
           label={s.listenInKannada}
+          language={language}
           isPlaying={audio.isPlaying}
           progress={audio.progress}
           durationSeconds={audio.durationSeconds}

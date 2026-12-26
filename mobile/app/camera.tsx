@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Image,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -99,9 +100,21 @@ export default function CameraScreen() {
     setCameraMode(false);
   };
 
+  const showPermissionDeniedAlert = () => {
+    Alert.alert(s.cameraDeniedAlertTitle, s.cameraDeniedAlertBody, [
+      { text: s.cancel, style: 'cancel' },
+      {
+        text: s.openSettings,
+        onPress: () => {
+          void Linking.openSettings();
+        },
+      },
+    ]);
+  };
+
   const handleCapture = async () => {
     if (!cameraRef.current) {
-      updateOrAddPage(null, true);
+      Alert.alert(s.cameraErrorTitle, s.cameraErrorBody);
       return;
     }
     try {
@@ -112,6 +125,8 @@ export default function CameraScreen() {
       });
       if (photo?.uri) {
         updateOrAddPage(photo.uri, false);
+      } else {
+        Alert.alert(s.cameraErrorTitle, s.cameraErrorBody);
       }
     } catch {
       Alert.alert(s.cameraErrorTitle, s.cameraErrorBody);
@@ -156,9 +171,26 @@ export default function CameraScreen() {
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
+        showPermissionDeniedAlert();
         return;
       }
     }
+    setCameraMode(true);
+  };
+
+  const handleAddPagePress = async () => {
+    if (Platform.OS === 'web') {
+      await handlePickFromGallery();
+      return;
+    }
+    if (!permission?.granted) {
+      const res = await requestPermission();
+      if (!res.granted) {
+        showPermissionDeniedAlert();
+        return;
+      }
+    }
+    setSelectedIndex(pages.length);
     setCameraMode(true);
   };
 
@@ -214,7 +246,7 @@ export default function CameraScreen() {
           <Pressable
             onPress={() => setFlashEnabled((v) => !v)}
             accessibilityRole="button"
-            accessibilityLabel="Toggle flash"
+            accessibilityLabel={s.toggleFlash}
             accessibilityState={{ selected: flashEnabled }}
             style={[
               styles.overlayCircleBtn,
@@ -262,7 +294,7 @@ export default function CameraScreen() {
                 width="100%"
                 height="100%"
                 viewBox="0 0 1000 1000"
-                preserveAspectRatio="none"
+                preserveAspectRatio="xMidYMid meet"
                 style={StyleSheet.absoluteFill}
               >
                 <Rect x={0} y={0} width={1000} height={1000} fill={colors.surface} />
@@ -381,7 +413,7 @@ export default function CameraScreen() {
                       setCameraMode(false);
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Page ${page.pageNumber}${blurry ? ', blurry' : ', clear'}`}
+                    accessibilityLabel={s.pageThumbA11y(page.pageNumber, blurry)}
                     style={[
                       styles.thumb,
                       blurry
@@ -422,13 +454,7 @@ export default function CameraScreen() {
 
               {pages.length < MAX_PAGES ? (
                 <Pressable
-                  onPress={async () => {
-                    setSelectedIndex(pages.length);
-                    if (Platform.OS !== 'web' && !permission?.granted) {
-                      await requestPermission();
-                    }
-                    setCameraMode(true);
-                  }}
+                  onPress={handleAddPagePress}
                   accessibilityRole="button"
                   accessibilityLabel={s.addPage}
                   style={styles.addThumb}

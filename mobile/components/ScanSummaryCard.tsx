@@ -1,10 +1,11 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { StatusBadge, type StatusBadgeVariant } from '@/components/StatusBadge';
+import { StatusBadge } from '@/components/StatusBadge';
 import { getDocShortLabel, getStrings } from '@/constants/i18n';
 import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
 import { formatINR, formatRelativeDate } from '@/utils/format';
+import { mapStatusBadgeToVariant } from '@/utils/status';
 import type { Language, ScanSummary } from '@/types/api';
 
 interface ScanSummaryCardProps {
@@ -14,17 +15,6 @@ interface ScanSummaryCardProps {
   showDocType?: boolean;
 }
 
-function mapStatusVariant(summary: ScanSummary): StatusBadgeVariant {
-  const key = summary.status_badge.toLowerCase();
-  if (key.includes('critical') || key.includes('error') || summary.walk_away_count >= 2) {
-    return 'error';
-  }
-  if (key.includes('warn') || summary.walk_away_count >= 1 || summary.missing_count >= 1) {
-    return 'warning';
-  }
-  return 'safe';
-}
-
 export function ScanSummaryCard({
   summary,
   language,
@@ -32,15 +22,21 @@ export function ScanSummaryCard({
   showDocType = false,
 }: ScanSummaryCardProps) {
   const s = getStrings(language);
-  const badgeVariant = mapStatusVariant(summary);
+  const badgeVariant = mapStatusBadgeToVariant(summary.status_badge);
+
   const countText =
     summary.walk_away_count > 0 || summary.missing_count > 0
       ? s.trapCountSummary(summary.walk_away_count, summary.missing_count)
-      : s.safeToNegotiate;
+      : summary.status_badge === 'warning'
+        ? s.reviewSuggested
+        : s.safeToNegotiate;
 
   const isCritical = badgeVariant === 'error';
+  const amountSuffix =
+    summary.doc_type === 'shop_lease' ? s.trueCostSuffix : s.quoteTotalSuffix;
+
   const metaRight = isCritical
-    ? `${formatINR(summary.true_monthly_cost)}${s.trueCostSuffix}`
+    ? `${formatINR(summary.true_monthly_cost)}${amountSuffix}`
     : formatRelativeDate(summary.created_at, language);
 
   return (

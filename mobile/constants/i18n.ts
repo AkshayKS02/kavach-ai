@@ -1,4 +1,4 @@
-import type { BusinessProfile, DocType, Language } from '@/types/api';
+import type { BusinessProfile, DocType, Language } from '../types/api';
 
 export interface ProfileOption {
   value: BusinessProfile;
@@ -80,9 +80,12 @@ export const STRINGS = {
     today: 'Today',
     yesterday: 'Yesterday',
     safeToNegotiate: 'Safe to Negotiate',
+    reviewSuggested: 'Review Suggested',
     walkAwayTrapBadge: 'WALK-AWAY TRAP',
     missingClauseBadge: 'MISSING CLAUSE',
     negotiateBadge: 'NEGOTIATE',
+    handwrittenOverrideBadge: 'Handwritten Override',
+    caReviewBadge: 'CA Review Advised',
     ruleEngineVerified: 'Rule Engine Verified',
     commercialFlagDisclaimer:
       'Commercial pre-signing risk flags only — not legal advice or a tax assessment.',
@@ -92,6 +95,9 @@ export const STRINGS = {
     docShortQuote: 'Supplier Quote',
     pageOf: (page: number, total: number) => `Page ${page} of ${total}`,
     blurryPill: 'Blurry',
+    toggleFlash: 'Toggle flash',
+    pageThumbA11y: (page: number, blurry: boolean) =>
+      `Page ${page}${blurry ? ', blurry' : ', clear'}`,
     capturePhoto: 'Capture Page',
     retakePhoto: 'Retake Photo',
     uploadGallery: 'Upload from Gallery',
@@ -103,6 +109,11 @@ export const STRINGS = {
     cameraPermissionTitle: 'Camera permission needed',
     cameraPermissionBody:
       'Allow camera access to scan agreements, or upload a photo from your gallery.',
+    cameraDeniedAlertTitle: 'Camera Access Required',
+    cameraDeniedAlertBody:
+      'Enable camera permission in Settings to take photos, or upload from your gallery.',
+    openSettings: 'Open Settings',
+    cancel: 'Cancel',
     grantPermission: 'Allow Camera Access',
     clearStatusBanner: 'Page looks sharp and readable. Ready to analyze.',
     noPagesYet: 'Take a photo or choose one from gallery to begin.',
@@ -119,15 +130,19 @@ export const STRINGS = {
     reportTitleQuote: 'Supplier Quote Report',
     listenInKannada: 'Listen in Kannada (ಕನ್ನಡದಲ್ಲಿ ಕೇಳಿ)',
     listenInEnglish: 'Listen to Audio Summary',
+    playAudioA11y: (label: string) => `Play ${label}`,
+    pauseAudioA11y: (label: string) => `Pause ${label}`,
     audioFallbackSpeech: 'On-device voice',
     audioPreviewMode: 'Preview player',
     annotatedClauses: (page: number) => `Page ${page} · Annotated Clauses`,
     tapBoxToInspect: 'Tap a box to inspect',
     pageTab: (page: number) => `Page ${page}`,
     trueEffectiveCost: 'True Effective Monthly Cost',
+    trueEffectiveQuoteCost: 'Effective Quote Total',
     printedRent: 'Printed Rent',
-    printedQuote: 'Printed Monthly',
+    printedQuote: 'Quoted Subtotal',
     trueMonthlyCost: 'True Monthly Cost',
+    trueQuoteTotal: 'Effective Total',
     filterAll: (n: number) => `All (${n})`,
     filterTraps: (n: number) => `Walk-Away Traps (${n})`,
     filterMissing: (n: number) => `Missing Clauses (${n})`,
@@ -141,10 +156,13 @@ export const STRINGS = {
       return parts.join(' · ');
     },
     trueCostSuffix: '/mo true cost',
+    quoteTotalSuffix: ' quote total',
 
     // Clause detail screen
     foundOnPage: (page: number) => `Found on Page ${page}`,
     relatedClauseMissing: (page: number) => `Related Clause on Page ${page} · Term Missing`,
+    termMissingNoPage: 'Term Missing from Document',
+    detectedFindingNoPage: 'Flagged in Document',
     noAnchorQuote: 'No matching clause was found in the scanned pages for this required term.',
     statutoryRefLabel: 'Statutory Risk Reference',
     plainExplanation: 'Plain Explanation',
@@ -192,9 +210,12 @@ export const STRINGS = {
     today: 'ಇಂದು',
     yesterday: 'ನಿನ್ನೆ',
     safeToNegotiate: 'ಚರ್ಚಿಸಲು ಸುರಕ್ಷಿತ',
+    reviewSuggested: 'ಪರಿಶೀಲನೆ ಸೂಚಿಸಲಾಗಿದೆ',
     walkAwayTrapBadge: 'ದೊಡ್ಡ ಅಪಾಯ',
     missingClauseBadge: 'ಬಿಟ್ಟುಹೋದ ಷರತ್ತು',
     negotiateBadge: 'ಮಾತುಕತೆ ಮಾಡಿ',
+    handwrittenOverrideBadge: 'ಕೈಬರಹ ತಿದ್ದುಪಡಿ',
+    caReviewBadge: 'CA ಪರಿಶೀಲನೆ ಅಗತ್ಯ',
     ruleEngineVerified: 'ರೂಲ್ ಎಂಜಿನ್ ಪರಿಶೀಲಿಸಿದೆ',
     commercialFlagDisclaimer:
       'ಸಹಿಗೂ ಮುನ್ನಿನ ವಾಣಿಜ್ಯ ಅಪಾಯ ಸೂಚನೆಗಳು ಮಾತ್ರ — ಕಾನೂನು ಅಥವಾ ತೆರಿಗೆ ಸಲಹೆಯಲ್ಲ.',
@@ -204,6 +225,9 @@ export const STRINGS = {
     docShortQuote: 'ಪೂರೈಕೆದಾರ ಕೊಟೇಶನ್',
     pageOf: (page: number, total: number) => `ಪುಟ ${page} / ${total}`,
     blurryPill: 'ಮಸುಕಾಗಿದೆ',
+    toggleFlash: 'ಫ್ಲ್ಯಾಶ್ ಬದಲಾಯಿಸಿ',
+    pageThumbA11y: (page: number, blurry: boolean) =>
+      `ಪುಟ ${page}${blurry ? ', ಮಸುಕಾಗಿದೆ' : ', ಸ್ಪಷ್ಟವಾಗಿದೆ'}`,
     capturePhoto: 'ಫೋಟೋ ತೆಗೆಯಿರಿ',
     retakePhoto: 'ಮತ್ತೆ ಫೋಟೋ ತೆಗೆಯಿರಿ',
     uploadGallery: 'ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ',
@@ -215,6 +239,11 @@ export const STRINGS = {
     cameraPermissionTitle: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ಬೇಕಾಗಿದೆ',
     cameraPermissionBody:
       'ಒಪ್ಪಂದಗಳನ್ನು ಸ್ಕ್ಯಾನ್ ಮಾಡಲು ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ, ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ.',
+    cameraDeniedAlertTitle: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ಅಗತ್ಯವಿದೆ',
+    cameraDeniedAlertBody:
+      'ಫೋಟೋ ತೆಗೆಯಲು ಸೆಟ್ಟಿಂಗ್‌ಗಳಲ್ಲಿ ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ, ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ.',
+    openSettings: 'ಸೆಟ್ಟಿಂಗ್‌ಗಳನ್ನು ತೆರೆಯಿರಿ',
+    cancel: 'ರದ್ದುಮಾಡಿ',
     grantPermission: 'ಕ್ಯಾಮೆರಾ ಅನುಮತಿ ನೀಡಿ',
     clearStatusBanner: 'ಪುಟ ಸ್ಪಷ್ಟವಾಗಿದೆ ಮತ್ತು ಓದಲು ಸಿದ್ಧವಾಗಿದೆ.',
     noPagesYet: 'ಪ್ರಾರಂಭಿಸಲು ಫೋಟೋ ತೆಗೆಯಿರಿ ಅಥವಾ ಗ್ಯಾಲರಿಯಿಂದ ಆಯ್ಕೆಮಾಡಿ.',
@@ -231,15 +260,19 @@ export const STRINGS = {
     reportTitleQuote: 'ಕೊಟೇಶನ್ ವರದಿ',
     listenInKannada: 'ಕನ್ನಡದಲ್ಲಿ ಕೇಳಿ (Listen in Kannada)',
     listenInEnglish: 'ಆಡಿಯೋ ಸಾರಾಂಶ ಕೇಳಿ',
+    playAudioA11y: (label: string) => `${label} ಪ್ಲೇ ಮಾಡಿ`,
+    pauseAudioA11y: (label: string) => `${label} ನಿಲ್ಲಿಸಿ`,
     audioFallbackSpeech: 'ಸಾಧನದ ಧ್ವನಿ',
     audioPreviewMode: 'ಪ್ರಿವ್ಯೂ ಪ್ಲೇಯರ್',
     annotatedClauses: (page: number) => `ಪುಟ ${page} · ಗುರುತಿಸಿದ ಷರತ್ತುಗಳು`,
     tapBoxToInspect: 'ನೋಡಲು ಬಾಕ್ಸ್ ಒತ್ತಿರಿ',
     pageTab: (page: number) => `ಪುಟ ${page}`,
     trueEffectiveCost: 'ನಿಜವಾದ ಮಾಸಿಕ ವೆಚ್ಚ',
+    trueEffectiveQuoteCost: 'ಅಂತಿಮ ಕೊಟೇಶನ್ ಮೊತ್ತ',
     printedRent: 'ಮುದ್ರಿತ ಬಾಡಿಗೆ',
-    printedQuote: 'ಮುದ್ರಿತ ಮಾಸಿಕ',
+    printedQuote: 'ಮುದ್ರಿತ ಮೊತ್ತ',
     trueMonthlyCost: 'ನಿಜವಾದ ವೆಚ್ಚ',
+    trueQuoteTotal: 'ಅಂತಿಮ ಮೊತ್ತ',
     filterAll: (n: number) => `ಎಲ್ಲಾ (${n})`,
     filterTraps: (n: number) => `ದೊಡ್ಡ ಅಪಾಯ (${n})`,
     filterMissing: (n: number) => `ಬಿಟ್ಟುಹೋದವು (${n})`,
@@ -253,10 +286,13 @@ export const STRINGS = {
       return parts.join(' · ');
     },
     trueCostSuffix: '/ತಿಂ ನಿಜ ವೆಚ್ಚ',
+    quoteTotalSuffix: ' ಒಟ್ಟು ಕೊಟೇಶನ್',
 
     // Clause detail screen
     foundOnPage: (page: number) => `ಪುಟ ${page} ರಲ್ಲಿ ಕಂಡುಬಂದಿದೆ`,
     relatedClauseMissing: (page: number) => `ಪುಟ ${page} ರ ಸಂಬಂಧಿತ ಷರತ್ತು · ನಿಯಮ ಬಿಟ್ಟುಹೋಗಿದೆ`,
+    termMissingNoPage: 'ದಾಖಲೆಯಲ್ಲಿ ನಿಯಮ ಬಿಟ್ಟುಹೋಗಿದೆ',
+    detectedFindingNoPage: 'ದಾಖಲೆಯಲ್ಲಿ ಗುರುತಿಸಲಾಗಿದೆ',
     noAnchorQuote: 'ಈ ಅಗತ್ಯ ನಿಯಮಕ್ಕೆ ಸ್ಕ್ಯಾನ್ ಮಾಡಿದ ಪುಟಗಳಲ್ಲಿ ಹೊಂದುವ ಷರತ್ತು ಸಿಗಲಿಲ್ಲ.',
     statutoryRefLabel: 'ಕಾನೂನು ಅಪಾಯ ಉಲ್ಲೇಖ',
     plainExplanation: 'ಸರಳ ವಿವರಣೆ',

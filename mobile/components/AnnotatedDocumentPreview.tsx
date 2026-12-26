@@ -1,11 +1,26 @@
-import React, { useMemo, useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, Line, Rect, Text as SvgText } from 'react-native-svg';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ImageLoadEvent,
+  type LayoutChangeEvent,
+} from 'react-native';
+import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
 import { getMockDocumentSheet } from '@/services/mockDocumentAssets';
-import { bboxToSvgRect } from '@/utils/format';
-import type { DocType, Finding, Language } from '@/types/api';
+import {
+  bboxToSvgRect,
+  clampHitTarget,
+  computeContainedRect,
+} from '@/utils/format';
+import type { BBox, DocType, Finding, Language } from '@/types/api';
+
+const MOCK_SHEET_ASPECT = 1;
+const BADGE_SIZE = 24;
 
 interface AnnotatedDocumentPreviewProps {
   docType: DocType;
@@ -35,6 +50,28 @@ export function AnnotatedDocumentPreview({
     width: 320,
     height: layout.reportPreviewHeight,
   });
+  const [imageAspectRatio, setImageAspectRatio] = useState<number>(0.78);
+
+  useEffect(() => {
+    let active = true;
+    if (!imageUri) {
+      return undefined;
+    }
+    Image.getSize(
+      imageUri,
+      (width, height) => {
+        if (active && width > 0 && height > 0) {
+          setImageAspectRatio(width / height);
+        }
+      },
+      () => {
+        // Keep safe default aspect ratio; onLoad also updates when available.
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [imageUri]);
 
   const sheet = useMemo(
     () => getMockDocumentSheet(docType, pageNumber),
@@ -44,16 +81,33 @@ export function AnnotatedDocumentPreview({
   const pageFindings = useMemo(
     () =>
       findings.filter(
-        (f): f is Finding & { bbox: [number, number, number, number] } =>
+        (f): f is Finding & { bbox: BBox } =>
           f.page_number === pageNumber && f.bbox !== null
       ),
     [findings, pageNumber]
+  );
+
+  const contentRect = useMemo(
+    () =>
+      computeContainedRect(
+        frameSize.width,
+        frameSize.height,
+        imageUri ? imageAspectRatio : MOCK_SHEET_ASPECT
+      ),
+    [frameSize.height, frameSize.width, imageAspectRatio, imageUri]
   );
 
   const handleLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
     if (width > 0 && height > 0) {
       setFrameSize({ width, height });
+    }
+  };
+
+  const handleImageLoad = (e: ImageLoadEvent) => {
+    const { width, height } = e.nativeEvent.source;
+    if (width > 0 && height > 0) {
+      setImageAspectRatio(width / height);
     }
   };
 
@@ -98,70 +152,90 @@ export function AnnotatedDocumentPreview({
       ) : null}
 
       <View style={styles.previewFrame} onLayout={handleLayout}>
+        {/* Content layer: aspect-preserved real photo or square vector mock sheet */}
         {imageUri ? (
           <Image
             source={{ uri: imageUri }}
-            style={StyleSheet.absoluteFill}
-            resizeMode="stretch"
+            onLoad={handleImageLoad}
+            resizeMode="contain"
             accessibilityLabel={s.annotatedClauses(pageNumber)}
+            style={{
+              position: 'absolute',
+              left: contentRect.left,
+              top: contentRect.top,
+              width: contentRect.width,
+              height: contentRect.height,
+            }}
           />
-        ) : null}
-
-        <Svg
-          width={frameSize.width}
-          height={frameSize.height}
-          viewBox="0 0 1000 1000"
-          preserveAspectRatio="none"
-          style={StyleSheet.absoluteFill}
-        >
-          {!imageUri ? (
-            <>
-              <Rect x={0} y={0} width={1000} height={1000} fill={colors.surface} />
-              <Rect
-                x={32}
-                y={36}
-                width={936}
-                height={928}
-                rx={16}
-                fill={colors.surfaceContainer}
-                stroke={colors.outlineVariant}
-                strokeWidth={4}
-              />
+        ) : (
+          <Svg
+            width={contentRect.width}
+            height={contentRect.height}
+            viewBox="0 0 1000 1000"
+            preserveAspectRatio="xMidYMid meet"
+            style={{
+              position: 'absolute',
+              left: contentRect.left,
+              top: contentRect.top,
+            }}
+          >
+            <Rect x={0} y={0} width={1000} height={1000} fill={colors.surface} />
+            <Rect
+              x={32}
+              y={36}
+              width={936}
+              height={928}
+              rx={16}
+              fill={colors.surfaceContainer}
+              stroke={colors.outlineVariant}
+              strokeWidth={4}
+            />
+            <SvgText
+              x={68}
+              y={104}
+              fill={colors.primary}
+              fontSize={30}
+              fontWeight="700"
+            >
+              {sheet.heading}
+            </SvgText>
+            <SvgText x={68} y={146} fill={colors.onSurfaceVariant} fontSize={22}>
+              {sheet.subHeading}
+            </SvgText>
+            <Line
+              x1={68}
+              y1={172}
+              x2={932}
+              y2={172}
+              stroke={colors.outlineVariant}
+              strokeWidth={3}
+            />
+            {sheet.lines.map((line, idx) => (
               <SvgText
+                key={`${line.y}-${idx}`}
                 x={68}
-                y={104}
-                fill={colors.primary}
-                fontSize={30}
-                fontWeight="700"
+                y={line.y}
+                fill={line.muted ? colors.onSurfaceVariant : colors.onSurface}
+                fontSize={line.size ?? 24}
+                fontWeight={line.bold ? '700' : '400'}
               >
-                {sheet.heading}
+                {line.text}
               </SvgText>
-              <SvgText x={68} y={146} fill={colors.onSurfaceVariant} fontSize={22}>
-                {sheet.subHeading}
-              </SvgText>
-              <Line
-                x1={68}
-                y1={172}
-                x2={932}
-                y2={172}
-                stroke={colors.outlineVariant}
-                strokeWidth={3}
-              />
-              {sheet.lines.map((line, idx) => (
-                <SvgText
-                  key={`${line.y}-${idx}`}
-                  x={68}
-                  y={line.y}
-                  fill={line.muted ? colors.onSurfaceVariant : colors.onSurface}
-                  fontSize={line.size ?? 24}
-                  fontWeight={line.bold ? '700' : '400'}
-                >
-                  {line.text}
-                </SvgText>
-              ))}
-            </>
-          ) : null}
+            ))}
+          </Svg>
+        )}
 
+        {/* Pixel-space SVG bounding-box layer (zero stroke/aspect distortion) */}
+        <Svg
+          width={contentRect.width}
+          height={contentRect.height}
+          viewBox={`0 0 ${contentRect.width} ${contentRect.height}`}
+          style={{
+            position: 'absolute',
+            left: contentRect.left,
+            top: contentRect.top,
+          }}
+        >
           {pageFindings.map((finding) => {
             const rect = bboxToSvgRect(finding.bbox);
             const isTrap = finding.category === 'walk_away_trap';
@@ -176,61 +250,92 @@ export function AnnotatedDocumentPreview({
               : isMissing
                 ? colors.warningOverlayFill
                 : colors.safeOverlayFill;
-            const num = findingIndexMap[finding.id] ?? 1;
 
             return (
-              <React.Fragment key={finding.id}>
-                <Rect
-                  x={rect.x}
-                  y={rect.y}
-                  width={rect.width}
-                  height={rect.height}
-                  rx={16}
-                  fill={fillColor}
-                  stroke={strokeColor}
-                  strokeWidth={8}
-                />
-                <Circle
-                  cx={Math.max(36, rect.x)}
-                  cy={Math.max(36, rect.y)}
-                  r={36}
-                  fill={strokeColor}
-                />
-                <SvgText
-                  x={Math.max(36, rect.x)}
-                  y={Math.max(36, rect.y) + 12}
-                  textAnchor="middle"
-                  fill={colors.onPrimary}
-                  fontSize={36}
-                  fontWeight="700"
-                >
-                  {String(num)}
-                </SvgText>
-              </React.Fragment>
+              <Rect
+                key={finding.id}
+                x={(rect.x / 1000) * contentRect.width}
+                y={(rect.y / 1000) * contentRect.height}
+                width={(rect.width / 1000) * contentRect.width}
+                height={(rect.height / 1000) * contentRect.height}
+                rx={radii.sm}
+                fill={fillColor}
+                stroke={strokeColor}
+                strokeWidth={2}
+              />
             );
           })}
         </Svg>
 
-        {/* Native accessible press overlays aligned from normalized 0..1000 coordinates */}
+        {/* Native circular numbered badges (never distorted into ovals) + clamped hit targets */}
         {pageFindings.map((finding) => {
           const rect = bboxToSvgRect(finding.bbox);
-          const left = (rect.x / 1000) * frameSize.width;
-          const top = (rect.y / 1000) * frameSize.height;
-          const width = Math.max(layout.minTouchTarget, (rect.width / 1000) * frameSize.width);
-          const height = Math.max(layout.minTouchTarget, (rect.height / 1000) * frameSize.height);
+          const isTrap = finding.category === 'walk_away_trap';
+          const isMissing = finding.category === 'missing_clause';
+          const badgeColor = isTrap
+            ? colors.error
+            : isMissing
+              ? colors.warning
+              : colors.safe;
+          const num = findingIndexMap[finding.id] ?? 1;
+
+          const badgeLeft = Math.max(
+            0,
+            Math.min(
+              frameSize.width - BADGE_SIZE,
+              contentRect.left + (rect.x / 1000) * contentRect.width - BADGE_SIZE / 3
+            )
+          );
+          const badgeTop = Math.max(
+            0,
+            Math.min(
+              frameSize.height - BADGE_SIZE,
+              contentRect.top + (rect.y / 1000) * contentRect.height - BADGE_SIZE / 3
+            )
+          );
+
+          const hit = clampHitTarget(
+            finding.bbox,
+            contentRect,
+            frameSize.width,
+            frameSize.height,
+            layout.minTouchTarget
+          );
           const title = language === 'kn' ? finding.title_kn : finding.title_en;
 
           return (
-            <Pressable
-              key={`hit-${finding.id}`}
-              onPress={() => onSelectFinding(finding)}
-              accessibilityRole="button"
-              accessibilityLabel={`${s.tapBoxToInspect}: ${title}`}
-              style={[
-                styles.hitTarget,
-                { left, top, width, height },
-              ]}
-            />
+            <React.Fragment key={`overlay-${finding.id}`}>
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.numBadge,
+                  {
+                    left: badgeLeft,
+                    top: badgeTop,
+                    backgroundColor: badgeColor,
+                  },
+                ]}
+              >
+                <Text style={[typography.labelSm, styles.numBadgeText, tabularNums]}>
+                  {num}
+                </Text>
+              </View>
+
+              <Pressable
+                onPress={() => onSelectFinding(finding)}
+                accessibilityRole="button"
+                accessibilityLabel={`${s.tapBoxToInspect}: ${title}`}
+                style={[
+                  styles.hitTarget,
+                  {
+                    left: hit.left,
+                    top: hit.top,
+                    width: hit.width,
+                    height: hit.height,
+                  },
+                ]}
+              />
+            </React.Fragment>
           );
         })}
       </View>
@@ -291,6 +396,17 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: colors.surface,
     position: 'relative',
+  },
+  numBadge: {
+    position: 'absolute',
+    width: BADGE_SIZE,
+    height: BADGE_SIZE,
+    borderRadius: BADGE_SIZE / 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  numBadgeText: {
+    color: colors.onPrimary,
   },
   hitTarget: {
     position: 'absolute',
