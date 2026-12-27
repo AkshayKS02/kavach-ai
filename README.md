@@ -46,13 +46,15 @@ Kavach is a mobile-first **Kannada + English** pre-signing contract risk and tru
 
 ## Quick Start (3-Command Local Workflow)
 
+For full credential provisioning (Google Gemini, Sarvam AI, Supabase) and live-mode troubleshooting, see [`docs/LIVE_SETUP.md`](docs/LIVE_SETUP.md).
+
 ### 1. Backend (FastAPI + Rule Engine)
 ```bash
 cd backend
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"   # or: pip install -r requirements.txt
 cp .env.example .env      # keeps MOCK_AI=true and local SQLite/disk fallback by default
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --env-file .env --host 0.0.0.0 --port 8000
 ```
 
 ### 2. Mobile (Expo SDK 58)
