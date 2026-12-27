@@ -5,6 +5,38 @@ import { isValidPlayableUrl } from '@/utils/format';
 
 export type AudioPlaybackSource = 'audio' | 'speech' | 'simulated';
 
+export interface AudioToggleState {
+  canPlayRemote: boolean;
+  remotePlaying: boolean;
+  fallbackPlaying: boolean;
+  speechActive: boolean;
+}
+
+export type AudioTogglePlan =
+  | {
+      action: 'pause_remote' | 'play_remote';
+      stopFallbackFirst: boolean;
+    }
+  | {
+      action: 'stop_fallback' | 'start_fallback';
+    };
+
+/**
+ * Resolves the next toggle action so speech fallback is always stopped before
+ * remote audio playback begins, preventing overlapping audio streams.
+ */
+export function resolveAudioTogglePlan(state: AudioToggleState): AudioTogglePlan {
+  if (state.canPlayRemote) {
+    return {
+      action: state.remotePlaying ? 'pause_remote' : 'play_remote',
+      stopFallbackFirst: state.fallbackPlaying || state.speechActive,
+    };
+  }
+  return {
+    action: state.fallbackPlaying ? 'stop_fallback' : 'start_fallback',
+  };
+}
+
 interface UseKannadaAudioOptions {
   audioUrl: string | null;
   speechText: string;
@@ -85,7 +117,7 @@ export function useKannadaAudio({
     }
   }, []);
 
-  const stop = useCallback(() => {
+  const stopFallback = useCallback(() => {
     playbackTokenRef.current += 1;
     speechActiveRef.current = false;
     clearTimer();
@@ -96,6 +128,16 @@ export function useKannadaAudio({
     }
 
     try {
+      void Promise.resolve(Speech.stop()).catch(() => {});
+    } catch {
+      // Ignore speech stop errors when TTS module is unavailable.
+    }
+  }, [clearTimer]);
+
+  const stop = useCallback(() => {
+    stopFallback();
+
+    try {
       if (hasRemoteAudioRef.current) {
         playerRef.current.pause();
         void playerRef.current.seekTo(0).catch(() => {});
@@ -103,13 +145,14 @@ export function useKannadaAudio({
     } catch {
       // Ignore native audio teardown edge cases on unmount.
     }
+  }, [stopFallback]);
 
-    try {
-      void Speech.stop();
-    } catch {
-      // Ignore speech stop errors when TTS module is unavailable.
+  // Prevent simultaneous speech/simulated fallback and remote audio on async state transitions.
+  useEffect(() => {
+    if (hasRemoteAudio && status.playing && (fallbackPlaying || speechActiveRef.current)) {
+      stopFallback();
     }
-  }, [clearTimer]);
+  }, [fallbackPlaying, hasRemoteAudio, status.playing, stopFallback]);
 
   useEffect(() => {
     if (hasRemoteAudio && status.didJustFinish) {
@@ -234,20 +277,37 @@ export function useKannadaAudio({
   const canPlayRemote = hasRemoteAudio && status.isLoaded && !remoteFailed && !status.error;
 
   const toggle = useCallback(() => {
-    if (canPlayRemote) {
+    const plan = resolveAudioTogglePlan({
+      canPlayRemote,
+      remotePlaying: status.playing,
+      fallbackPlaying,
+      speechActive: speechActiveRef.current,
+    });
+
+    if (plan.action === 'pause_remote') {
+      if (plan.stopFallbackFirst) {
+        stopFallback();
+      }
       try {
-        if (status.playing) {
-          player.pause();
-        } else {
-          player.play();
-        }
+        player.pause();
+        return;
+      } catch {
+        setRemoteFailed(true);
+      }
+    } else if (plan.action === 'play_remote') {
+      // Stop speech fallback and invalidate pending callbacks before starting remote audio.
+      if (plan.stopFallbackFirst) {
+        stopFallback();
+      }
+      try {
+        player.play();
         return;
       } catch {
         setRemoteFailed(true);
       }
     }
 
-    if (fallbackPlaying) {
+    if (plan.action === 'stop_fallback') {
       stop();
     } else {
       startFallbackPlayback();
@@ -255,13 +315,11 @@ export function useKannadaAudio({
   }, [
     canPlayRemote,
     fallbackPlaying,
-    hasRemoteAudio,
     player,
-    remoteFailed,
     startFallbackPlayback,
-    status.isLoaded,
     status.playing,
     stop,
+    stopFallback,
   ]);
 
   if (canPlayRemote) {

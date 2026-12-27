@@ -75,6 +75,7 @@ async function main() {
             baseUrl: mobileRoot,
             typeRoots: [path.join(nmDir, '@types')],
             paths: {
+              '@/*': [path.join(mobileRoot, '*')],
               'react-native': [path.join(nmDir, 'react-native', 'types_generated', 'index.d.ts')],
               '*': [path.join(nmDir, '*')],
             },
@@ -85,8 +86,10 @@ async function main() {
             path.join(mobileRoot, 'services', 'deviceId.ts'),
             path.join(mobileRoot, 'services', 'mockData.ts'),
             path.join(mobileRoot, 'utils', 'status.ts'),
+            path.join(mobileRoot, 'utils', 'format.ts'),
             path.join(mobileRoot, 'constants', 'theme.ts'),
             path.join(mobileRoot, 'constants', 'i18n.ts'),
+            path.join(mobileRoot, 'hooks', 'useKannadaAudio.ts'),
           ],
         },
         null,
@@ -96,6 +99,21 @@ async function main() {
     execFileSync(tscBin, ['--project', tsconfigPath], { stdio: 'pipe' });
 
     const originalLoad = Module._load;
+    const events = [];
+    let currentRemoteStatus = {
+      isLoaded: false,
+      playing: false,
+      didJustFinish: false,
+      duration: 42,
+      currentTime: 0,
+      error: null,
+    };
+    const hookState = [];
+    const hookRefs = [];
+    let hookEffects = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    let speechCallbacks = null;
     const rnStubs = {
       'react-native': { Platform: { OS: 'ios' } },
       'expo-image-manipulator': {
@@ -106,8 +124,58 @@ async function main() {
       '@react-native-async-storage/async-storage': {
         default: { getItem: async () => null, setItem: async () => {} },
       },
+      'expo-audio': {
+        useAudioPlayer: () => ({
+          play: () => {
+            events.push('player.play');
+            currentRemoteStatus = { ...currentRemoteStatus, playing: true };
+          },
+          pause: () => {
+            events.push('player.pause');
+            currentRemoteStatus = { ...currentRemoteStatus, playing: false };
+          },
+          seekTo: async () => {},
+        }),
+        useAudioPlayerStatus: () => currentRemoteStatus,
+      },
+      'expo-speech': {
+        speak: (_text, opts) => {
+          events.push('Speech.speak');
+          speechCallbacks = opts ?? null;
+        },
+        stop: async () => {
+          events.push('Speech.stop');
+        },
+      },
+      react: {
+        useState: (initial) => {
+          const idx = stateIdx++;
+          if (!(idx in hookState)) {
+            hookState[idx] = typeof initial === 'function' ? initial() : initial;
+          }
+          const setter = (val) => {
+            hookState[idx] = typeof val === 'function' ? val(hookState[idx]) : val;
+          };
+          return [hookState[idx], setter];
+        },
+        useRef: (initial) => {
+          const idx = refIdx++;
+          if (!(idx in hookRefs)) {
+            hookRefs[idx] = { current: initial };
+          }
+          return hookRefs[idx];
+        },
+        useCallback: (fn) => fn,
+        useEffect: (fn) => {
+          hookEffects.push(fn);
+        },
+      },
     };
     Module._load = function patchedLoad(request, parent, isMain) {
+      if (request.startsWith('@/')) {
+        const mapped = path.join(outDir, `${request.slice(2)}.js`);
+        return originalLoad.call(this, mapped, parent, isMain);
+      }
       if (Object.prototype.hasOwnProperty.call(rnStubs, request)) {
         return rnStubs[request];
       }
@@ -119,12 +187,60 @@ async function main() {
     let deviceIdMod;
     let themeMod;
     let mockMod;
+    let audioMod;
     try {
       apiMod = require(path.join(outDir, 'services', 'api.js'));
       imagePrepMod = require(path.join(outDir, 'services', 'imagePrep.js'));
       deviceIdMod = require(path.join(outDir, 'services', 'deviceId.js'));
       themeMod = require(path.join(outDir, 'constants', 'theme.js'));
       mockMod = require(path.join(outDir, 'services', 'mockData.js'));
+      audioMod = require(path.join(outDir, 'hooks', 'useKannadaAudio.js'));
+
+      // Execute audio hook regression while Module._load stubs are active.
+      const renderAudioHook = () => {
+        stateIdx = 0;
+        refIdx = 0;
+        hookEffects = [];
+        const res = audioMod.useKannadaAudio({
+          audioUrl: 'https://cdn.example.com/summary.wav',
+          speechText: 'Kannada summary text',
+          speechLanguage: 'kn-IN',
+          estimatedDurationSeconds: 30,
+        });
+        for (const eff of hookEffects) {
+          eff();
+        }
+        return res;
+      };
+
+      let audioHook = renderAudioHook();
+      // 1) Initial slow buffering: tapping Play starts Speech.speak()
+      audioHook.toggle();
+      audioHook = renderAudioHook();
+      assert.equal(events[events.length - 1], 'Speech.speak');
+      assert.equal(audioHook.isPlaying, true);
+      assert.equal(audioHook.source, 'speech');
+
+      // 2) Remote audio subsequently finishes loading while speech is active
+      currentRemoteStatus = { ...currentRemoteStatus, isLoaded: true, playing: false };
+      audioHook = renderAudioHook();
+      events.length = 0;
+
+      // 3) Tapping Play MUST call Speech.stop() BEFORE player.play()
+      audioHook.toggle();
+      audioHook = renderAudioHook();
+      assert.deepEqual(events.slice(0, 2), ['Speech.stop', 'player.play']);
+      assert.equal(audioHook.source, 'audio');
+      assert.equal(audioHook.isPlaying, true);
+
+      // 4) Stale onDone callback from superseded Speech.speak must not break remote playback
+      speechCallbacks?.onDone?.();
+      audioHook = renderAudioHook();
+      assert.equal(audioHook.isPlaying, true);
+      assert.equal(audioHook.source, 'audio');
+
+      // Clean up fallback timers before exiting check
+      audioHook.stop();
     } finally {
       Module._load = originalLoad;
     }
@@ -478,12 +594,54 @@ async function main() {
       assert.ok(audioSrc.includes('expo-speech'));
       assert.ok(audioSrc.includes('didFallbackFromUrl'));
       assert.ok(audioSrc.includes('status.error'));
+      assert.ok(audioSrc.includes('resolveAudioTogglePlan'));
+      assert.ok(audioSrc.includes('stopFallback'));
 
       const layoutSrc = fs.readFileSync(path.join(mobileRoot, 'app', '_layout.tsx'), 'utf8');
       assert.ok(layoutSrc.includes('useFonts'));
       assert.ok(layoutSrc.includes('FONT_LOAD_TIMEOUT_MS'));
       assert.ok(layoutSrc.includes('NotoSansKannada_400Regular'));
       assert.ok(layoutSrc.includes('Inter_700Bold'));
+    });
+
+    // 15. Audio toggle transition planning & buffering->remote race prevention
+    await check('audio fallback stops Speech before remote player.play() starts', () => {
+      assert.deepEqual(
+        audioMod.resolveAudioTogglePlan({
+          canPlayRemote: false,
+          remotePlaying: false,
+          fallbackPlaying: false,
+          speechActive: false,
+        }),
+        { action: 'start_fallback' }
+      );
+      assert.deepEqual(
+        audioMod.resolveAudioTogglePlan({
+          canPlayRemote: false,
+          remotePlaying: false,
+          fallbackPlaying: true,
+          speechActive: true,
+        }),
+        { action: 'stop_fallback' }
+      );
+      assert.deepEqual(
+        audioMod.resolveAudioTogglePlan({
+          canPlayRemote: true,
+          remotePlaying: false,
+          fallbackPlaying: true,
+          speechActive: true,
+        }),
+        { action: 'play_remote', stopFallbackFirst: true }
+      );
+      assert.deepEqual(
+        audioMod.resolveAudioTogglePlan({
+          canPlayRemote: true,
+          remotePlaying: true,
+          fallbackPlaying: false,
+          speechActive: false,
+        }),
+        { action: 'pause_remote', stopFallbackFirst: false }
+      );
     });
 
     console.log(`\nALL ${passed} WAVE 2 VERIFICATION CHECKS PASSED.`);
