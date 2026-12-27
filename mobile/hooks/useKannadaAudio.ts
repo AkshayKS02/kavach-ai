@@ -18,6 +18,7 @@ interface UseKannadaAudioResult {
   durationSeconds: number;
   currentSeconds: number;
   source: AudioPlaybackSource;
+  didFallbackFromUrl: boolean;
   toggle: () => void;
   stop: () => void;
 }
@@ -25,12 +26,13 @@ interface UseKannadaAudioResult {
 /**
  * Plays Kannada/English audio using expo-audio when a real HTTP/file URL is present.
  * Gracefully falls back to on-device expo-speech (and simulated timer progress if TTS
- * is unavailable on the simulator/device).
+ * is unavailable on the simulator/device) whenever the URL is missing, fails to load,
+ * or reports a playback error.
  *
  * Lifecycle guarantees:
  * - While Speech.speak() is active, the progress timer never flips isPlaying=false early.
  * - Stale Speech callbacks after stop/restart/unmount are ignored via playback tokens.
- * - Remote expo-audio player is paused on unmount.
+ * - Remote expo-audio player is paused on unmount and reset cleanly on finish.
  */
 export function useKannadaAudio({
   audioUrl,
@@ -47,6 +49,7 @@ export function useKannadaAudio({
   const [fallbackPlaying, setFallbackPlaying] = useState(false);
   const [fallbackSeconds, setFallbackSeconds] = useState(0);
   const [fallbackSource, setFallbackSource] = useState<AudioPlaybackSource>('speech');
+  const [remoteFailed, setRemoteFailed] = useState(false);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const isMountedRef = useRef(true);
@@ -62,6 +65,18 @@ export function useKannadaAudio({
   useEffect(() => {
     hasRemoteAudioRef.current = hasRemoteAudio;
   }, [hasRemoteAudio]);
+
+  // Reset remote failure state whenever the target audio URL changes.
+  useEffect(() => {
+    setRemoteFailed(false);
+  }, [audioUrl]);
+
+  // Detect native expo-audio playback errors (e.g., expired signed URL, unreachable host).
+  useEffect(() => {
+    if (hasRemoteAudio && status.error) {
+      setRemoteFailed(true);
+    }
+  }, [hasRemoteAudio, status.error]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -98,6 +113,11 @@ export function useKannadaAudio({
 
   useEffect(() => {
     if (hasRemoteAudio && status.didJustFinish) {
+      try {
+        player.pause();
+      } catch {
+        // Ignore pause race on finish.
+      }
       void player.seekTo(0).catch(() => {});
     }
   }, [hasRemoteAudio, player, status.didJustFinish]);
@@ -211,14 +231,25 @@ export function useKannadaAudio({
     }
   }, [clearTimer, estimatedDurationSeconds, speechLanguage, speechText]);
 
+  const canPlayRemote = hasRemoteAudio && status.isLoaded && !remoteFailed && !status.error;
+
   const toggle = useCallback(() => {
-    if (hasRemoteAudio && status.isLoaded) {
-      if (status.playing) {
-        player.pause();
-      } else {
-        player.play();
+    if (canPlayRemote) {
+      try {
+        if (status.playing) {
+          player.pause();
+        } else {
+          player.play();
+        }
+        return;
+      } catch {
+        setRemoteFailed(true);
       }
-      return;
+    }
+
+    if (hasRemoteAudio && !remoteFailed && !status.isLoaded) {
+      // Remote audio failed to load in time or errored; gracefully fall back to speech.
+      setRemoteFailed(true);
     }
 
     if (fallbackPlaying) {
@@ -227,16 +258,18 @@ export function useKannadaAudio({
       startFallbackPlayback();
     }
   }, [
+    canPlayRemote,
     fallbackPlaying,
     hasRemoteAudio,
     player,
+    remoteFailed,
     startFallbackPlayback,
     status.isLoaded,
     status.playing,
     stop,
   ]);
 
-  if (hasRemoteAudio && status.isLoaded) {
+  if (canPlayRemote) {
     const duration = status.duration > 0 ? status.duration : estimatedDurationSeconds;
     const current = Math.max(0, status.currentTime);
     return {
@@ -245,6 +278,7 @@ export function useKannadaAudio({
       durationSeconds: duration,
       currentSeconds: current,
       source: 'audio',
+      didFallbackFromUrl: false,
       toggle,
       stop,
     };
@@ -259,6 +293,7 @@ export function useKannadaAudio({
     durationSeconds: estimatedDurationSeconds,
     currentSeconds: fallbackSeconds,
     source: fallbackSource,
+    didFallbackFromUrl: hasRemoteAudio && remoteFailed,
     toggle,
     stop,
   };

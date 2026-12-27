@@ -45,7 +45,8 @@
           "photosPermission": "Allow Kavach to select contract photos from your gallery."
         }
       ],
-      "expo-audio"
+      "expo-audio",
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true

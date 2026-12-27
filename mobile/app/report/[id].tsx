@@ -1,5 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AnnotatedDocumentPreview } from '@/components/AnnotatedDocumentPreview';
@@ -10,7 +18,7 @@ import { KannadaAudioPlayer } from '@/components/KannadaAudioPlayer';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, getTypographyStyle, layout, radii, spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { useKannadaAudio } from '@/hooks/useKannadaAudio';
 import type { Finding, ReportFilterTab } from '@/types/api';
@@ -18,11 +26,34 @@ import type { Finding, ReportFilterTab } from '@/types/api';
 export default function ReportScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
-  const { language, setLanguage, getScanById } = useApp();
+  const scanId = typeof params.id === 'string' ? params.id : '';
+  const {
+    language,
+    setLanguage,
+    fontsLoaded,
+    getScanById,
+    fetchReportById,
+    reportLoadingById,
+    reportErrorById,
+    isMockMode,
+    apiConfigured,
+  } = useApp();
   const s = getStrings(language);
+  const t = (token: Parameters<typeof getTypographyStyle>[0]) =>
+    getTypographyStyle(token, language, fontsLoaded);
 
-  const report = params.id ? getScanById(params.id) : undefined;
+  const report = scanId ? getScanById(scanId) : undefined;
+  const isLoading = Boolean(scanId && reportLoadingById[scanId]);
+  const loadError = scanId ? reportErrorById[scanId] ?? null : null;
+
   const [filterTab, setFilterTab] = useState<ReportFilterTab>('all');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Fetch full report via GET /api/scans/{id}?device_id=<id> when missing (e.g., after reload or deep link).
+  useEffect(() => {
+    if (!scanId || report || isMockMode) return;
+    void fetchReportById(scanId);
+  }, [fetchReportById, isMockMode, report, scanId]);
 
   const availablePages = useMemo(() => {
     if (!report) return [1];
@@ -83,11 +114,58 @@ export default function ReportScreen() {
     return report.findings.filter((f) => f.category === filterTab);
   }, [report, filterTab]);
 
+  const handleRefresh = async () => {
+    if (!scanId || isMockMode) return;
+    setRefreshing(true);
+    await fetchReportById(scanId, { force: true });
+    setRefreshing(false);
+  };
+
+  if (!report && isLoading) {
+    return (
+      <AppContainer>
+        <View style={styles.notFoundWrap}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[t('bodyMd'), styles.stateText]}>{s.loadingReport}</Text>
+        </View>
+      </AppContainer>
+    );
+  }
+
+  if (!report && loadError) {
+    return (
+      <AppContainer>
+        <View style={styles.notFoundWrap}>
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={[t('titleMd'), styles.errorTitle]}>
+              {!apiConfigured ? s.apiNotConfiguredTitle : s.reportLoadError}
+            </Text>
+            <Text style={[t('bodyMd'), styles.errorText]}>
+              {!apiConfigured ? s.apiNotConfiguredBody : loadError}
+            </Text>
+          </View>
+          {apiConfigured && scanId ? (
+            <PrimaryButton
+              label={s.retry}
+              icon="refresh"
+              onPress={() => void fetchReportById(scanId, { force: true })}
+            />
+          ) : null}
+          <PrimaryButton
+            label={s.returnHome}
+            variant="secondary"
+            onPress={() => router.replace('/')}
+          />
+        </View>
+      </AppContainer>
+    );
+  }
+
   if (!report) {
     return (
       <AppContainer>
         <View style={styles.notFoundWrap}>
-          <Text style={[typography.titleLg, styles.notFoundTitle]}>{s.scanNotFound}</Text>
+          <Text style={[t('titleLg'), styles.notFoundTitle]}>{s.scanNotFound}</Text>
           <PrimaryButton
             label={s.returnHome}
             onPress={() => router.replace('/')}
@@ -129,6 +207,16 @@ export default function ReportScreen() {
         contentContainerStyle={styles.content}
         stickyHeaderIndices={[1]}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          !isMockMode ? (
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              tintColor={colors.primary}
+              colors={[colors.primary]}
+            />
+          ) : undefined
+        }
       >
         {/* 0: Top Bar */}
         <View style={styles.topBar}>
@@ -141,7 +229,7 @@ export default function ReportScreen() {
             >
               <MaterialIcons name="arrow-back" size={24} color={colors.onSurface} />
             </Pressable>
-            <Text style={[typography.titleLg, styles.headerTitle]} numberOfLines={1}>
+            <Text style={[t('titleLg'), styles.headerTitle]} numberOfLines={1}>
               {headerTitle}
             </Text>
           </View>
@@ -157,7 +245,7 @@ export default function ReportScreen() {
           durationSeconds={audio.durationSeconds}
           currentSeconds={audio.currentSeconds}
           onToggle={audio.toggle}
-          subtitle={audio.isPlaying ? audioSubtitle : undefined}
+          subtitle={audio.isPlaying || audio.didFallbackFromUrl ? audioSubtitle : undefined}
         />
 
         {/* 2: Main Report Body */}
@@ -198,7 +286,7 @@ export default function ReportScreen() {
                   >
                     <Text
                       style={[
-                        typography.labelSm,
+                        t('labelSm'),
                         styles.tabText,
                         { color: active ? colors.onPrimary : colors.onSurfaceVariant },
                       ]}
@@ -224,14 +312,14 @@ export default function ReportScreen() {
               </View>
             ) : (
               <View style={styles.emptyTabCard}>
-                <Text style={[typography.bodyMd, styles.emptyTabText]}>
+                <Text style={[t('bodyMd'), styles.emptyTabText]}>
                   {s.noFindingsInTab}
                 </Text>
               </View>
             )}
           </View>
 
-          <Text style={[typography.labelSm, styles.disclaimer]}>
+          <Text style={[t('labelSm'), styles.disclaimer]}>
             {s.commercialFlagDisclaimer}
           </Text>
         </View>
@@ -341,5 +429,23 @@ const styles = StyleSheet.create({
   notFoundTitle: {
     color: colors.onSurface,
     textAlign: 'center',
+  },
+  stateText: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  errorCard: {
+    backgroundColor: colors.errorContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    gap: spacing.gutterSm,
+  },
+  errorTitle: {
+    color: colors.onErrorContainer,
+  },
+  errorText: {
+    color: colors.onErrorContainer,
   },
 });

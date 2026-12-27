@@ -1,21 +1,50 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { AppContainer } from '@/components/AppContainer';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScanSummaryCard } from '@/components/ScanSummaryCard';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import {
+  colors,
+  getTypographyStyle,
+  layout,
+  radii,
+  spacing,
+  tabularNums,
+} from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import type { HistoryDocFilter } from '@/types/api';
 
 export default function HistoryScreen() {
   const router = useRouter();
-  const { language, setLanguage, getScanSummaries } = useApp();
+  const {
+    language,
+    setLanguage,
+    isMockMode,
+    apiConfigured,
+    fontsLoaded,
+    scansLoading,
+    scansRefreshing,
+    scansError,
+    refreshScans,
+    getScanSummaries,
+  } = useApp();
   const [filter, setFilter] = useState<HistoryDocFilter>('all');
 
   const s = getStrings(language);
+  const t = (token: Parameters<typeof getTypographyStyle>[0]) =>
+    getTypographyStyle(token, language, fontsLoaded);
   const allSummaries = getScanSummaries();
 
   const filtered = useMemo(() => {
@@ -35,18 +64,33 @@ export default function HistoryScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={scansRefreshing}
+            onRefresh={() => void refreshScans({ isRefresh: true })}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
       >
         <View style={styles.topBar}>
           <View style={styles.titleBlock}>
-            <Text style={[typography.titleLg, styles.title]}>{s.historyTitle}</Text>
+            <Text style={[t('titleLg'), styles.title]}>{s.historyTitle}</Text>
             <View style={styles.countPill}>
-              <Text style={[typography.labelSm, styles.countText, tabularNums]}>
+              <Text style={[t('labelSm'), styles.countText, tabularNums]}>
                 {s.savedCount(allSummaries.length)}
               </Text>
             </View>
           </View>
           <LanguageToggle value={language} onChange={setLanguage} size="compact" />
         </View>
+
+        {isMockMode ? (
+          <View style={styles.offlineBanner}>
+            <MaterialIcons name="cloud-off" size={16} color={colors.onWarningContainer} />
+            <Text style={[t('labelSm'), styles.offlineBannerText]}>{s.offlineDemo}</Text>
+          </View>
+        ) : null}
 
         <View style={styles.filterRow} accessibilityRole="tablist">
           {filters.map((item) => {
@@ -64,7 +108,7 @@ export default function HistoryScreen() {
               >
                 <Text
                   style={[
-                    typography.labelMd,
+                    t('labelMd'),
                     { color: active ? colors.onPrimary : colors.onSurfaceVariant },
                   ]}
                 >
@@ -75,7 +119,29 @@ export default function HistoryScreen() {
           })}
         </View>
 
-        {filtered.length > 0 ? (
+        {scansLoading && allSummaries.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <ActivityIndicator size="small" color={colors.primary} />
+            <Text style={[t('bodyMd'), styles.emptyText]}>{s.loadingScans}</Text>
+          </View>
+        ) : scansError ? (
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={[t('titleMd'), styles.errorTitle]}>
+              {!apiConfigured ? s.apiNotConfiguredTitle : s.scansLoadError}
+            </Text>
+            <Text style={[t('bodyMd'), styles.errorText]}>
+              {!apiConfigured ? s.apiNotConfiguredBody : scansError}
+            </Text>
+            {apiConfigured ? (
+              <PrimaryButton
+                label={s.retry}
+                icon="refresh"
+                variant="secondary"
+                onPress={() => void refreshScans({ isRefresh: false })}
+              />
+            ) : null}
+          </View>
+        ) : filtered.length > 0 ? (
           <View style={styles.list}>
             {filtered.map((summary) => (
               <ScanSummaryCard
@@ -91,7 +157,9 @@ export default function HistoryScreen() {
           </View>
         ) : (
           <View style={styles.emptyCard}>
-            <Text style={[typography.bodyMd, styles.emptyText]}>{s.emptyHistory}</Text>
+            <Text style={[t('bodyMd'), styles.emptyText]}>
+              {allSummaries.length === 0 ? s.emptyLiveScans : s.emptyHistory}
+            </Text>
             <PrimaryButton
               label={s.startFirstScan}
               icon="document-scanner"
@@ -140,6 +208,21 @@ const styles = StyleSheet.create({
   countText: {
     color: colors.onPrimaryContainer,
   },
+  offlineBanner: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.gutterXs,
+    paddingHorizontal: spacing.gutterMd,
+    paddingVertical: spacing.gutterXs,
+    borderRadius: radii.full,
+    backgroundColor: colors.warningContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.warning,
+  },
+  offlineBannerText: {
+    color: colors.onWarningContainer,
+  },
   filterRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -170,10 +253,25 @@ const styles = StyleSheet.create({
     borderColor: colors.outlineVariant,
     borderRadius: radii.lg,
     padding: spacing.gutterLg,
+    alignItems: 'center',
     gap: spacing.gutterMd,
   },
   emptyText: {
     color: colors.onSurfaceVariant,
     textAlign: 'center',
+  },
+  errorCard: {
+    backgroundColor: colors.errorContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    gap: spacing.gutterSm,
+  },
+  errorTitle: {
+    color: colors.onErrorContainer,
+  },
+  errorText: {
+    color: colors.onErrorContainer,
   },
 });
