@@ -10,7 +10,8 @@ import {
 } from 'react-native';
 import Svg, { Line, Rect, Text as SvgText } from 'react-native-svg';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import { getMockDocumentSheet } from '@/services/mockDocumentAssets';
 import {
   bboxToSvgRect,
@@ -46,6 +47,7 @@ export function AnnotatedDocumentPreview({
   findingIndexMap,
 }: AnnotatedDocumentPreviewProps) {
   const s = getStrings(language);
+  const t = useTypography();
   const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({
     width: 320,
     height: layout.reportPreviewHeight,
@@ -114,10 +116,10 @@ export function AnnotatedDocumentPreview({
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
-        <Text style={[typography.labelMd, styles.headerTitle]}>
+        <Text style={[t('labelMd'), styles.headerTitle]}>
           {s.annotatedClauses(pageNumber)}
         </Text>
-        <Text style={[typography.labelSm, styles.headerHint]}>
+        <Text style={[t('labelSm'), styles.headerHint]}>
           {s.tapBoxToInspect}
         </Text>
       </View>
@@ -139,7 +141,7 @@ export function AnnotatedDocumentPreview({
               >
                 <Text
                   style={[
-                    typography.labelSm,
+                    t('labelSm'),
                     { color: active ? colors.onPrimary : colors.onSurfaceVariant },
                   ]}
                 >
@@ -316,7 +318,7 @@ export function AnnotatedDocumentPreview({
                   },
                 ]}
               >
-                <Text style={[typography.labelSm, styles.numBadgeText, tabularNums]}>
+                <Text style={[t('labelSm'), styles.numBadgeText, tabularNums]}>
                   {num}
                 </Text>
               </View>

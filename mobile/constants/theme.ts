@@ -70,10 +70,19 @@ export const radii = {
 } as const;
 
 /**
- * Type scale with Kannada-safe line heights (1.5x-1.56x on body copy)
- * so ascenders, vowel signs, and ottakshara conjuncts never clip.
+ * Loaded custom font family keys (via @expo-google-fonts/inter and
+ * @expo-google-fonts/noto-sans-kannada).
  */
-export const typography: Record<
+export const fontFamilies = {
+  interMedium: 'Inter_500Medium',
+  interSemiBold: 'Inter_600SemiBold',
+  interBold: 'Inter_700Bold',
+  kannadaRegular: 'NotoSansKannada_400Regular',
+  kannadaMedium: 'NotoSansKannada_500Medium',
+  kannadaSemiBold: 'NotoSansKannada_600SemiBold',
+} as const;
+
+export type TypographyToken =
   | 'headlineLg'
   | 'headlineMd'
   | 'titleLg'
@@ -82,9 +91,13 @@ export const typography: Record<
   | 'bodyMd'
   | 'labelLg'
   | 'labelMd'
-  | 'labelSm',
-  TextStyle
-> = {
+  | 'labelSm';
+
+/**
+ * Type scale with Kannada-safe line heights (1.5x-1.56x on body copy)
+ * so ascenders, vowel signs, and ottakshara conjuncts never clip.
+ */
+export const typography: Record<TypographyToken, TextStyle> = {
   headlineLg: {
     fontSize: 24,
     lineHeight: 36,
@@ -140,6 +153,56 @@ export const typography: Record<
     fontWeight: '600',
   },
 };
+
+/**
+ * Returns a TextStyle using weight-specific @expo-google-fonts families when loaded.
+ * Omits `fontWeight` when a custom fontFamily is applied so Android does not synthesize
+ * faux bold or fall back to the default system typeface.
+ */
+export function getTypographyStyle(
+  token: TypographyToken,
+  language: 'en' | 'kn',
+  fontsLoaded: boolean
+): TextStyle {
+  const base = typography[token];
+  if (!fontsLoaded) {
+    return base;
+  }
+
+  const isHeadingOrLabel =
+    token === 'headlineLg' ||
+    token === 'headlineMd' ||
+    token === 'titleLg' ||
+    token === 'titleMd' ||
+    token === 'labelLg' ||
+    token === 'labelMd' ||
+    token === 'labelSm';
+
+  let fontFamily: string;
+  if (language === 'kn') {
+    if (token === 'headlineLg' || token === 'headlineMd' || token === 'titleLg' || token === 'titleMd' || token === 'labelLg' || token === 'labelSm') {
+      fontFamily = fontFamilies.kannadaSemiBold;
+    } else if (token === 'labelMd') {
+      fontFamily = fontFamilies.kannadaMedium;
+    } else {
+      fontFamily = fontFamilies.kannadaRegular;
+    }
+  } else if (isHeadingOrLabel) {
+    if (token === 'headlineLg' || token === 'headlineMd') {
+      fontFamily = fontFamilies.interBold;
+    } else if (token === 'labelMd') {
+      fontFamily = fontFamilies.interMedium;
+    } else {
+      fontFamily = fontFamilies.interSemiBold;
+    }
+  } else {
+    // Keep English body copy (400 weight) on system sans so weight stays crisp without loading Inter_400Regular.
+    return base;
+  }
+
+  const { fontWeight: _omitted, ...rest } = base;
+  return { ...rest, fontFamily };
+}
 
 export const tabularNums: TextStyle = {
   fontVariant: ['tabular-nums'],

@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
-import { colors, radii, spacing, typography } from '@/constants/theme';
+import { colors, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import type { ProblemQuadrant } from '@/types/api';
 
 interface QuadBlurOverlayProps {
@@ -25,6 +26,7 @@ function getQuadrantStyle(quadrant: ProblemQuadrant): ViewStyle {
 }
 
 export function QuadBlurOverlay({ quadrant, blurLabel }: QuadBlurOverlayProps) {
+  const t = useTypography();
   return (
     <View style={StyleSheet.absoluteFill} pointerEvents="none">
       {/* Four white L-shaped corner alignment brackets */}
@@ -36,7 +38,7 @@ export function QuadBlurOverlay({ quadrant, blurLabel }: QuadBlurOverlayProps) {
       {quadrant ? (
         <View style={[styles.blurBox, getQuadrantStyle(quadrant)]}>
           <View style={styles.blurPill}>
-            <Text style={[typography.labelSm, styles.blurText]}>{blurLabel}</Text>
+            <Text style={[t('labelSm'), styles.blurText]}>{blurLabel}</Text>
           </View>
         </View>
       ) : null}

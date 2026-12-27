@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBadge } from '@/components/StatusBadge';
 import { getDocShortLabel, getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import { formatINR, formatRelativeDate } from '@/utils/format';
 import { mapStatusBadgeToVariant } from '@/utils/status';
 import type { Language, ScanSummary } from '@/types/api';
@@ -22,6 +23,7 @@ export function ScanSummaryCard({
   showDocType = false,
 }: ScanSummaryCardProps) {
   const s = getStrings(language);
+  const t = useTypography();
   const badgeVariant = mapStatusBadgeToVariant(summary.status_badge);
 
   const countText =
@@ -58,12 +60,12 @@ export function ScanSummaryCard({
                 size={16}
                 color={colors.primary}
               />
-              <Text style={[typography.labelSm, styles.docTypeText]}>
+              <Text style={[t('labelSm'), styles.docTypeText]}>
                 {getDocShortLabel(summary.doc_type, language)}
               </Text>
             </View>
           ) : null}
-          <Text style={[typography.titleMd, styles.title]}>{summary.title}</Text>
+          <Text style={[t('titleMd'), styles.title]}>{summary.title}</Text>
         </View>
         <MaterialIcons name="chevron-right" size={20} color={colors.onSurfaceVariant} />
       </View>
@@ -72,7 +74,7 @@ export function ScanSummaryCard({
         <StatusBadge variant={badgeVariant} label={countText} />
         <Text
           style={[
-            isCritical ? typography.titleMd : typography.bodyMd,
+            t(isCritical ? 'titleMd' : 'bodyMd'),
             isCritical ? styles.costText : styles.dateText,
             tabularNums,
           ]}

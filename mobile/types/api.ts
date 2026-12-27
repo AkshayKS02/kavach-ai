@@ -107,10 +107,18 @@ export type ReportFilterTab = 'all' | 'walk_away_trap' | 'missing_clause';
 
 export type HistoryDocFilter = 'all' | DocType;
 
+export type LegibilityCheckStatus = 'idle' | 'checking' | 'done' | 'error';
+
 export interface CapturedPage {
   id: string;
   pageNumber: number;
   uri: string | null;
   isDemoSheet: boolean;
   legibility: LegibilityResponse;
+  width?: number;
+  height?: number;
+  mimeType?: string;
+  fileName?: string;
+  legibilityStatus?: LegibilityCheckStatus;
+  legibilityError?: string | null;
 }

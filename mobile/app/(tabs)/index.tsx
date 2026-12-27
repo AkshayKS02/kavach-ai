@@ -1,13 +1,22 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { AppContainer } from '@/components/AppContainer';
 import { LanguageToggle } from '@/components/LanguageToggle';
+import { PrimaryButton } from '@/components/PrimaryButton';
 import { ProfilePickerModal } from '@/components/ProfilePickerModal';
 import { ScanSummaryCard } from '@/components/ScanSummaryCard';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, getTypographyStyle, layout, radii, spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 
 export default function HomeScreen() {
@@ -17,11 +26,20 @@ export default function HomeScreen() {
     setLanguage,
     businessProfile,
     setBusinessProfile,
+    isMockMode,
+    apiConfigured,
+    fontsLoaded,
+    scansLoading,
+    scansRefreshing,
+    scansError,
+    refreshScans,
     getScanSummaries,
   } = useApp();
 
   const s = getStrings(language);
   const recentScans = getScanSummaries().slice(0, 5);
+  const t = (token: Parameters<typeof getTypographyStyle>[0]) =>
+    getTypographyStyle(token, language, fontsLoaded);
 
   return (
     <AppContainer>
@@ -29,6 +47,14 @@ export default function HomeScreen() {
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={scansRefreshing}
+            onRefresh={() => void refreshScans({ isRefresh: true })}
+            tintColor={colors.primary}
+            colors={[colors.primary]}
+          />
+        }
       >
         {/* 1. Compact Top Bar */}
         <View style={styles.topBar}>
@@ -36,7 +62,7 @@ export default function HomeScreen() {
             <View style={styles.shieldBadge}>
               <MaterialIcons name="shield" size={22} color={colors.onPrimary} />
             </View>
-            <Text style={[typography.headlineMd, styles.brandText]}>
+            <Text style={[t('headlineMd'), styles.brandText]}>
               {s.brandName}
             </Text>
           </View>
@@ -53,7 +79,7 @@ export default function HomeScreen() {
 
         {/* 3. Primary Section: Check Before You Sign */}
         <View style={styles.section}>
-          <Text style={[typography.titleLg, styles.sectionTitle]}>
+          <Text style={[t('titleLg'), styles.sectionTitle]}>
             {s.checkBeforeSign}
           </Text>
 
@@ -74,12 +100,12 @@ export default function HomeScreen() {
               </View>
               <View style={styles.actionTextWrap}>
                 <View style={styles.actionTitleRow}>
-                  <Text style={[typography.titleMd, styles.cardTitle]}>
+                  <Text style={[t('titleMd'), styles.cardTitle]}>
                     {s.shopLeaseTitle}
                   </Text>
                   <MaterialIcons name="chevron-right" size={22} color={colors.primary} />
                 </View>
-                <Text style={[typography.bodyMd, styles.cardSubtitle]}>
+                <Text style={[t('bodyMd'), styles.cardSubtitle]}>
                   {s.shopLeaseSubtitle}
                 </Text>
               </View>
@@ -101,12 +127,12 @@ export default function HomeScreen() {
               </View>
               <View style={styles.actionTextWrap}>
                 <View style={styles.actionTitleRow}>
-                  <Text style={[typography.titleMd, styles.cardTitle]}>
+                  <Text style={[t('titleMd'), styles.cardTitle]}>
                     {s.supplierQuoteTitle}
                   </Text>
                   <MaterialIcons name="chevron-right" size={22} color={colors.primary} />
                 </View>
-                <Text style={[typography.bodyMd, styles.cardSubtitle]}>
+                <Text style={[t('bodyMd'), styles.cardSubtitle]}>
                   {s.supplierQuoteSubtitle}
                 </Text>
               </View>
@@ -117,27 +143,62 @@ export default function HomeScreen() {
         {/* 4. Recent Scans */}
         <View style={styles.section}>
           <View style={styles.recentHeader}>
-            <Text style={[typography.titleLg, styles.sectionTitle]}>
+            <Text style={[t('titleLg'), styles.sectionTitle]}>
               {s.recentScans}
             </Text>
-            <View style={styles.savedChip}>
-              <MaterialIcons name="cloud-done" size={18} color={colors.onSurfaceVariant} />
-              <Text style={[typography.labelSm, styles.savedText]}>{s.saved}</Text>
-            </View>
+            {isMockMode ? (
+              <View style={styles.offlineChip}>
+                <MaterialIcons name="cloud-off" size={16} color={colors.onWarningContainer} />
+                <Text style={[t('labelSm'), styles.offlineText]}>{s.offlineDemo}</Text>
+              </View>
+            ) : (
+              <View style={styles.savedChip}>
+                <MaterialIcons name="cloud-done" size={18} color={colors.onSurfaceVariant} />
+                <Text style={[t('labelSm'), styles.savedText]}>{s.saved}</Text>
+              </View>
+            )}
           </View>
 
-          <View style={styles.cardStack}>
-            {recentScans.map((summary) => (
-              <ScanSummaryCard
-                key={summary.id}
-                summary={summary}
-                language={language}
-                onPress={() =>
-                  router.push({ pathname: '/report/[id]', params: { id: summary.id } })
-                }
-              />
-            ))}
-          </View>
+          {scansLoading && recentScans.length === 0 ? (
+            <View style={styles.stateCard}>
+              <ActivityIndicator size="small" color={colors.primary} />
+              <Text style={[t('bodyMd'), styles.stateText]}>{s.loadingScans}</Text>
+            </View>
+          ) : scansError ? (
+            <View style={styles.errorCard} accessibilityRole="alert">
+              <Text style={[t('titleMd'), styles.errorTitle]}>
+                {!apiConfigured ? s.apiNotConfiguredTitle : s.scansLoadError}
+              </Text>
+              <Text style={[t('bodyMd'), styles.errorText]}>
+                {!apiConfigured ? s.apiNotConfiguredBody : scansError}
+              </Text>
+              {apiConfigured ? (
+                <PrimaryButton
+                  label={s.retry}
+                  icon="refresh"
+                  variant="secondary"
+                  onPress={() => void refreshScans({ isRefresh: false })}
+                />
+              ) : null}
+            </View>
+          ) : recentScans.length > 0 ? (
+            <View style={styles.cardStack}>
+              {recentScans.map((summary) => (
+                <ScanSummaryCard
+                  key={summary.id}
+                  summary={summary}
+                  language={language}
+                  onPress={() =>
+                    router.push({ pathname: '/report/[id]', params: { id: summary.id } })
+                  }
+                />
+              ))}
+            </View>
+          ) : (
+            <View style={styles.stateCard}>
+              <Text style={[t('bodyMd'), styles.stateText]}>{s.emptyLiveScans}</Text>
+            </View>
+          )}
         </View>
       </ScrollView>
     </AppContainer>
@@ -240,5 +301,46 @@ const styles = StyleSheet.create({
   },
   savedText: {
     color: colors.onSurfaceVariant,
+  },
+  offlineChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.gutterXs,
+    paddingHorizontal: spacing.gutterSm,
+    paddingVertical: spacing.gutterXs,
+    borderRadius: radii.full,
+    backgroundColor: colors.warningContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.warning,
+  },
+  offlineText: {
+    color: colors.onWarningContainer,
+  },
+  stateCard: {
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.outlineVariant,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    alignItems: 'center',
+    gap: spacing.gutterSm,
+  },
+  stateText: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  errorCard: {
+    backgroundColor: colors.errorContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    gap: spacing.gutterSm,
+  },
+  errorTitle: {
+    color: colors.onErrorContainer,
+  },
+  errorText: {
+    color: colors.onErrorContainer,
   },
 });

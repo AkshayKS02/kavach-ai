@@ -1,7 +1,8 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import type { Language } from '@/types/api';
 
 interface LanguageToggleProps {
@@ -16,8 +17,9 @@ export function LanguageToggle({
   size = 'home',
 }: LanguageToggleProps) {
   const s = getStrings(value);
+  const t = useTypography();
   const pillHeight = size === 'compact' ? 36 : 40;
-  const textStyle = size === 'compact' ? typography.labelSm : typography.labelMd;
+  const textStyle = t(size === 'compact' ? 'labelSm' : 'labelMd');
 
   return (
     <View style={styles.track} accessibilityRole="radiogroup" accessibilityLabel={s.languageLabel}>

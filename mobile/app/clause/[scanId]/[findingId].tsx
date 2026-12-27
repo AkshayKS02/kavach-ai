@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Linking,
   Pressable,
@@ -17,7 +18,7 @@ import { AppContainer } from '@/components/AppContainer';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { StatusBadge } from '@/components/StatusBadge';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, getTypographyStyle, layout, radii, spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { useKannadaAudio } from '@/hooks/useKannadaAudio';
 import { buildWhatsAppUrl } from '@/utils/format';
@@ -26,11 +27,31 @@ export default function ClauseDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ scanId?: string; findingId?: string }>();
-  const { language, getScanById } = useApp();
+  const scanId = typeof params.scanId === 'string' ? params.scanId : '';
+  const {
+    language,
+    fontsLoaded,
+    getScanById,
+    fetchReportById,
+    reportLoadingById,
+    reportErrorById,
+    isMockMode,
+    apiConfigured,
+  } = useApp();
   const s = getStrings(language);
+  const t = (token: Parameters<typeof getTypographyStyle>[0]) =>
+    getTypographyStyle(token, language, fontsLoaded);
 
-  const report = params.scanId ? getScanById(params.scanId) : undefined;
+  const report = scanId ? getScanById(scanId) : undefined;
+  const isLoadingReport = Boolean(scanId && reportLoadingById[scanId]);
+  const loadError = scanId ? reportErrorById[scanId] ?? null : null;
   const finding = report?.findings.find((item) => item.id === params.findingId);
+
+  // Support deep links straight to a clause before the report is cached.
+  useEffect(() => {
+    if (!scanId || report || isMockMode) return;
+    void fetchReportById(scanId);
+  }, [fetchReportById, isMockMode, report, scanId]);
 
   const defaultOffer = finding
     ? language === 'kn'
@@ -72,11 +93,51 @@ export default function ClauseDetailScreen() {
     estimatedDurationSeconds: 18,
   });
 
+  if (!report && isLoadingReport) {
+    return (
+      <AppContainer>
+        <View style={styles.notFoundWrap}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[t('bodyMd'), styles.stateText]}>{s.loadingReport}</Text>
+        </View>
+      </AppContainer>
+    );
+  }
+
+  if (!report && loadError) {
+    return (
+      <AppContainer>
+        <View style={styles.notFoundWrap}>
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={[t('titleMd'), styles.errorTitle]}>
+              {!apiConfigured ? s.apiNotConfiguredTitle : s.reportLoadError}
+            </Text>
+            <Text style={[t('bodyMd'), styles.errorText]}>
+              {!apiConfigured ? s.apiNotConfiguredBody : loadError}
+            </Text>
+          </View>
+          {apiConfigured && scanId ? (
+            <PrimaryButton
+              label={s.retry}
+              icon="refresh"
+              onPress={() => void fetchReportById(scanId, { force: true })}
+            />
+          ) : null}
+          <PrimaryButton
+            label={s.returnHome}
+            variant="secondary"
+            onPress={() => router.replace('/')}
+          />
+        </View>
+      </AppContainer>
+    );
+  }
+
   if (!report || !finding) {
     return (
       <AppContainer>
         <View style={styles.notFoundWrap}>
-          <Text style={[typography.titleLg, styles.notFoundTitle]}>{s.findingNotFound}</Text>
+          <Text style={[t('titleLg'), styles.notFoundTitle]}>{s.findingNotFound}</Text>
           <PrimaryButton label={s.returnHome} onPress={() => router.replace('/')} />
         </View>
       </AppContainer>
@@ -131,7 +192,7 @@ export default function ClauseDetailScreen() {
         >
           <MaterialIcons name="arrow-back" size={24} color={colors.onSurface} />
         </Pressable>
-        <Text style={[typography.titleLg, styles.headerTitle]} numberOfLines={2}>
+        <Text style={[t('titleLg'), styles.headerTitle]} numberOfLines={2}>
           {title}
         </Text>
       </View>
@@ -148,7 +209,7 @@ export default function ClauseDetailScreen() {
         {/* Section 1: Source Clause (Dynamic heading for omission vs detected clause) */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
-            <Text style={[typography.titleMd, styles.cardHeading]}>
+            <Text style={[t('titleMd'), styles.cardHeading]}>
               {sectionOneHeading}
             </Text>
             <StatusBadge variant="verified" label={s.ruleEngineVerified} />
@@ -156,11 +217,11 @@ export default function ClauseDetailScreen() {
 
           <View style={styles.quoteBox}>
             {trimmedQuote.length > 0 ? (
-              <Text style={[typography.bodyMd, styles.quoteText]}>
+              <Text style={[t('bodyMd'), styles.quoteText]}>
                 <Text style={styles.quoteHighlight}>{trimmedQuote}</Text>
               </Text>
             ) : (
-              <Text style={[typography.bodyMd, styles.noQuoteText]}>
+              <Text style={[t('bodyMd'), styles.noQuoteText]}>
                 {s.noAnchorQuote}
               </Text>
             )}
@@ -180,7 +241,7 @@ export default function ClauseDetailScreen() {
           {finding.statutory_ref ? (
             <View style={styles.statutoryRow}>
               <MaterialIcons name="gavel" size={16} color={colors.onWarningContainer} />
-              <Text style={[typography.labelSm, styles.statutoryText]}>
+              <Text style={[t('labelSm'), styles.statutoryText]}>
                 {`${s.statutoryRefLabel}: ${finding.statutory_ref}`}
               </Text>
             </View>
@@ -189,10 +250,10 @@ export default function ClauseDetailScreen() {
 
         {/* Section 2: Plain Explanation + Kannada Audio Button */}
         <View style={styles.card}>
-          <Text style={[typography.titleMd, styles.cardHeading]}>
+          <Text style={[t('titleMd'), styles.cardHeading]}>
             {s.plainExplanation}
           </Text>
-          <Text style={[typography.bodyMd, styles.explanationText]}>
+          <Text style={[t('bodyMd'), styles.explanationText]}>
             {explanation}
           </Text>
           <PrimaryButton
@@ -204,12 +265,17 @@ export default function ClauseDetailScreen() {
             icon={audio.isPlaying ? 'pause' : 'volume-up'}
             onPress={audio.toggle}
           />
+          {audio.didFallbackFromUrl ? (
+            <Text style={[t('labelSm'), styles.audioFallbackNote]}>
+              {s.audioFallbackSpeech}
+            </Text>
+          ) : null}
         </View>
 
         {/* Section 3: Editable Polite Counter-Offer */}
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
-            <Text style={[typography.titleMd, styles.cardHeading]}>
+            <Text style={[t('titleMd'), styles.cardHeading]}>
               {s.politeCounterOffer}
             </Text>
             {isDirty || draftMessage !== defaultOffer ? (
@@ -222,12 +288,12 @@ export default function ClauseDetailScreen() {
                 accessibilityLabel={s.resetDraft}
                 style={styles.resetBtn}
               >
-                <Text style={[typography.labelSm, styles.resetText]}>
+                <Text style={[t('labelSm'), styles.resetText]}>
                   {s.resetDraft}
                 </Text>
               </Pressable>
             ) : (
-              <Text style={[typography.labelSm, styles.hintText]}>
+              <Text style={[t('labelSm'), styles.hintText]}>
                 {s.tapToEdit}
               </Text>
             )}
@@ -243,11 +309,11 @@ export default function ClauseDetailScreen() {
             numberOfLines={5}
             textAlignVertical="top"
             accessibilityLabel={s.politeCounterOffer}
-            style={[typography.bodyMd, styles.textArea]}
+            style={[t('bodyMd'), styles.textArea]}
           />
         </View>
 
-        <Text style={[typography.labelSm, styles.disclaimer]}>
+        <Text style={[t('labelSm'), styles.disclaimer]}>
           {s.commercialFlagDisclaimer}
         </Text>
       </ScrollView>
@@ -264,13 +330,13 @@ export default function ClauseDetailScreen() {
             label={s.sendWhatsApp}
             icon="chat"
             variant="whatsapp"
-            onPress={handleWhatsApp}
+            onPress={() => void handleWhatsApp()}
           />
           <PrimaryButton
             label={copied ? s.messageCopied : s.copyMessage}
             icon={copied ? 'check' : 'content-copy'}
             variant="ghost"
-            onPress={handleCopy}
+            onPress={() => void handleCopy()}
           />
         </View>
       </View>
@@ -368,6 +434,10 @@ const styles = StyleSheet.create({
   explanationText: {
     color: colors.onSurfaceVariant,
   },
+  audioFallbackNote: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
   hintText: {
     color: colors.onSurfaceVariant,
   },
@@ -391,7 +461,6 @@ const styles = StyleSheet.create({
   disclaimer: {
     color: colors.onSurfaceVariant,
     textAlign: 'center',
-    fontWeight: '400',
   },
   footer: {
     position: 'absolute',
@@ -419,5 +488,23 @@ const styles = StyleSheet.create({
   notFoundTitle: {
     color: colors.onSurface,
     textAlign: 'center',
+  },
+  stateText: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+  },
+  errorCard: {
+    backgroundColor: colors.errorContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    borderRadius: radii.lg,
+    padding: spacing.gutterLg,
+    gap: spacing.gutterSm,
+  },
+  errorTitle: {
+    color: colors.onErrorContainer,
+  },
+  errorText: {
+    color: colors.onErrorContainer,
   },
 });

@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Image,
   Linking,
@@ -20,8 +21,12 @@ import { AppContainer } from '@/components/AppContainer';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { QuadBlurOverlay } from '@/components/QuadBlurOverlay';
 import { getDocShortLabel, getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { useTypography } from '@/hooks/useTypography';
+import { apiClient, type UploadImageFile } from '@/services/api';
+import { getOrCreateDeviceId } from '@/services/deviceId';
+import { prepareImageForUpload } from '@/services/imagePrep';
 import {
   MOCK_LEGIBILITY_BLURRY,
   MOCK_LEGIBILITY_CLEAR,
@@ -39,6 +44,8 @@ function buildInitialDemoPages(): CapturedPage[] {
       uri: null,
       isDemoSheet: true,
       legibility: MOCK_LEGIBILITY_BLURRY,
+      legibilityStatus: 'done',
+      legibilityError: null,
     },
     {
       id: 'demo-page-2',
@@ -46,6 +53,8 @@ function buildInitialDemoPages(): CapturedPage[] {
       uri: null,
       isDemoSheet: true,
       legibility: MOCK_LEGIBILITY_CLEAR,
+      legibilityStatus: 'done',
+      legibilityError: null,
     },
   ];
 }
@@ -54,20 +63,35 @@ export default function CameraScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ docType?: string }>();
-  const { language, addMockScan } = useApp();
+  const {
+    language,
+    businessProfile,
+    deviceId,
+    isMockMode,
+    addMockScan,
+    upsertScanReport,
+  } = useApp();
   const s = getStrings(language);
+  const t = useTypography();
 
   const docType: DocType =
     params.docType === 'supplier_quote' ? 'supplier_quote' : 'shop_lease';
 
   const cameraRef = useRef<CameraView | null>(null);
+  const legibilityTokensRef = useRef<Record<string, number>>({});
+  const tokenCounterRef = useRef(0);
+
   const [permission, requestPermission] = useCameraPermissions();
   const [flashEnabled, setFlashEnabled] = useState(false);
   const [cameraMode, setCameraMode] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
 
-  // Pre-seed demo pages matching Screen 2 so the legibility gate can be inspected immediately offline.
-  const [pages, setPages] = useState<CapturedPage[]>(buildInitialDemoPages);
+  // Only pre-seed demo pages when EXPO_PUBLIC_USE_MOCK=true.
+  const [pages, setPages] = useState<CapturedPage[]>(() =>
+    isMockMode ? buildInitialDemoPages() : []
+  );
   const [selectedIndex, setSelectedIndex] = useState(0);
 
   const activePage = pages[selectedIndex] ?? null;
@@ -76,28 +100,115 @@ export default function CameraScreen() {
     [docType, activePage?.pageNumber, selectedIndex]
   );
 
-  const hasAnyBlurry = pages.some((p) => !p.legibility.is_legible);
-  const activeIsBlurry = activePage ? !activePage.legibility.is_legible : false;
+  const isCheckingAny = pages.some((p) => p.legibilityStatus === 'checking');
+  const hasAnyError = pages.some((p) => p.legibilityStatus === 'error');
+  const hasAnyBlurry = pages.some(
+    (p) => p.legibilityStatus !== 'checking' && p.legibilityStatus !== 'error' && !p.legibility.is_legible
+  );
+  const activeIsChecking = activePage?.legibilityStatus === 'checking';
+  const activeHasError = activePage?.legibilityStatus === 'error';
+  const activeIsBlurry = activePage
+    ? !activeIsChecking && !activeHasError && !activePage.legibility.is_legible
+    : false;
 
-  const updateOrAddPage = (uri: string | null, isDemoSheet: boolean) => {
+  const canAnalyze = pages.length > 0 && !busy && !submitting && !isCheckingAny && !hasAnyError;
+
+  const runLegibilityCheck = async (
+    pageId: string,
+    pageNumber: number,
+    file: UploadImageFile
+  ) => {
+    const token = ++tokenCounterRef.current;
+    legibilityTokensRef.current[pageId] = token;
+
+    setPages((prev) =>
+      prev.map((p) =>
+        p.id === pageId
+          ? { ...p, legibilityStatus: 'checking', legibilityError: null }
+          : p
+      )
+    );
+
+    try {
+      const result = await apiClient.checkLegibility(file, pageNumber);
+      if (legibilityTokensRef.current[pageId] !== token) return;
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                legibility: result,
+                legibilityStatus: 'done',
+                legibilityError: null,
+              }
+            : p
+        )
+      );
+    } catch (err) {
+      if (legibilityTokensRef.current[pageId] !== token) return;
+      const message =
+        err instanceof Error && err.message ? err.message : s.legibilityCheckFailed;
+      setPages((prev) =>
+        prev.map((p) =>
+          p.id === pageId
+            ? {
+                ...p,
+                legibilityStatus: 'error',
+                legibilityError: message,
+              }
+            : p
+        )
+      );
+    }
+  };
+
+  const addOrReplacePreparedPage = async (
+    rawUri: string,
+    knownSize?: { width?: number; height?: number },
+    overrideTargetIndex?: number
+  ) => {
+    setScanError(null);
+    const candidateIndex = overrideTargetIndex ?? selectedIndex;
+    const targetIndex = candidateIndex < pages.length ? candidateIndex : pages.length;
+    const nextPageNumber =
+      targetIndex < pages.length ? pages[targetIndex].pageNumber : pages.length + 1;
+    const pageId = `page-${Date.now()}-${nextPageNumber}`;
+
+    // Client-side compression (max width 1600px, JPEG quality 0.85) before legibility/upload.
+    const prepared = await prepareImageForUpload(rawUri, nextPageNumber, knownSize);
+
+    const nextPage: CapturedPage = {
+      id: pageId,
+      pageNumber: nextPageNumber,
+      uri: prepared.uri,
+      isDemoSheet: false,
+      width: prepared.width,
+      height: prepared.height,
+      mimeType: prepared.mimeType,
+      fileName: prepared.fileName,
+      legibility: MOCK_LEGIBILITY_CLEAR,
+      legibilityStatus: isMockMode ? 'done' : 'checking',
+      legibilityError: null,
+    };
+
     setPages((prev) => {
-      const nextPageNumber =
-        selectedIndex < prev.length ? prev[selectedIndex].pageNumber : prev.length + 1;
-      const nextPage: CapturedPage = {
-        id: `page-${Date.now()}-${nextPageNumber}`,
-        pageNumber: nextPageNumber,
-        uri,
-        isDemoSheet,
-        legibility: MOCK_LEGIBILITY_CLEAR,
-      };
-      if (selectedIndex < prev.length) {
+      if (targetIndex < prev.length) {
         const copy = [...prev];
-        copy[selectedIndex] = nextPage;
+        copy[targetIndex] = nextPage;
         return copy;
       }
       return [...prev, nextPage];
     });
+    setSelectedIndex(targetIndex);
     setCameraMode(false);
+
+    if (!isMockMode) {
+      await runLegibilityCheck(pageId, nextPageNumber, {
+        uri: prepared.uri,
+        name: prepared.fileName,
+        type: prepared.mimeType,
+      });
+    }
   };
 
   const showPermissionDeniedAlert = () => {
@@ -120,11 +231,14 @@ export default function CameraScreen() {
     try {
       setBusy(true);
       const photo = await cameraRef.current.takePictureAsync({
-        quality: 0.85,
+        quality: 0.9,
         skipProcessing: false,
       });
       if (photo?.uri) {
-        updateOrAddPage(photo.uri, false);
+        await addOrReplacePreparedPage(photo.uri, {
+          width: photo.width,
+          height: photo.height,
+        });
       } else {
         Alert.alert(s.cameraErrorTitle, s.cameraErrorBody);
       }
@@ -135,7 +249,7 @@ export default function CameraScreen() {
     }
   };
 
-  const handlePickFromGallery = async () => {
+  const handlePickFromGallery = async (overrideTargetIndex?: number) => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -145,11 +259,19 @@ export default function CameraScreen() {
       setBusy(true);
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.85,
+        quality: 0.9,
         allowsMultipleSelection: false,
       });
-      if (!result.canceled && result.assets[0]?.uri) {
-        updateOrAddPage(result.assets[0].uri, false);
+      const asset = !result.canceled ? result.assets[0] : undefined;
+      if (asset?.uri) {
+        await addOrReplacePreparedPage(
+          asset.uri,
+          {
+            width: asset.width,
+            height: asset.height,
+          },
+          overrideTargetIndex
+        );
       }
     } catch {
       Alert.alert(s.galleryErrorTitle, s.galleryErrorBody);
@@ -164,7 +286,6 @@ export default function CameraScreen() {
       return;
     }
     if (Platform.OS === 'web') {
-      // On web preview where native CameraView may be unavailable, toggle clear demo or pick file.
       await handlePickFromGallery();
       return;
     }
@@ -180,7 +301,9 @@ export default function CameraScreen() {
 
   const handleAddPagePress = async () => {
     if (Platform.OS === 'web') {
-      await handlePickFromGallery();
+      const nextIndex = pages.length;
+      setSelectedIndex(nextIndex);
+      await handlePickFromGallery(nextIndex);
       return;
     }
     if (!permission?.granted) {
@@ -194,8 +317,17 @@ export default function CameraScreen() {
     setCameraMode(true);
   };
 
+  const handleRetryLegibility = () => {
+    if (!activePage || !activePage.uri) return;
+    void runLegibilityCheck(activePage.id, activePage.pageNumber, {
+      uri: activePage.uri,
+      name: activePage.fileName ?? `page-${activePage.pageNumber}.jpg`,
+      type: activePage.mimeType ?? 'image/jpeg',
+    });
+  };
+
   const handleToggleMockLegibility = () => {
-    if (!activePage) return;
+    if (!isMockMode || !activePage) return;
     setPages((prev) =>
       prev.map((p, idx) =>
         idx === selectedIndex
@@ -210,18 +342,59 @@ export default function CameraScreen() {
     );
   };
 
-  const handleAnalyze = () => {
-    if (pages.length === 0) return;
-    const report = addMockScan(docType, pages);
-    router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+  const handleAnalyze = async () => {
+    if (!canAnalyze) return;
+
+    if (isMockMode) {
+      const report = addMockScan(docType, pages);
+      router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+      return;
+    }
+
+    const files: UploadImageFile[] = pages
+      .filter((page): page is CapturedPage & { uri: string } => Boolean(page.uri))
+      .map((page) => ({
+        uri: page.uri,
+        name: page.fileName ?? `page-${page.pageNumber}.jpg`,
+        type: page.mimeType ?? 'image/jpeg',
+      }));
+
+    if (files.length === 0) {
+      setScanError(s.noPagesYet);
+      return;
+    }
+
+    try {
+      setSubmitting(true);
+      setScanError(null);
+      const activeDeviceId = deviceId ?? (await getOrCreateDeviceId());
+      const report = await apiClient.submitScan({
+        files,
+        deviceId: activeDeviceId,
+        docType,
+        businessProfile,
+        language,
+      });
+      upsertScanReport(report);
+      router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message ? err.message : s.scanFailedBody;
+      setScanError(message);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const docShort = getDocShortLabel(docType, language);
-  const totalLabel = Math.max(pages.length, selectedIndex + 1);
+  const totalLabel = Math.max(pages.length, selectedIndex + 1, 1);
   const pillText = `${s.pageOf(
     activePage?.pageNumber ?? selectedIndex + 1,
     totalLabel
   )} · ${docShort}`;
+
+  const showLiveCamera =
+    cameraMode || (!isMockMode && pages.length === 0 && Platform.OS !== 'web');
 
   return (
     <AppContainer dark edges={['top']}>
@@ -232,13 +405,14 @@ export default function CameraScreen() {
             onPress={() => router.back()}
             accessibilityRole="button"
             accessibilityLabel={s.close}
+            disabled={submitting}
             style={styles.overlayCircleBtn}
           >
             <MaterialIcons name="close" size={24} color={colors.onSurface} />
           </Pressable>
 
           <View style={styles.pagePill}>
-            <Text style={[typography.labelMd, styles.pagePillText, tabularNums]}>
+            <Text style={[t('labelMd'), styles.pagePillText, tabularNums]}>
               {pillText}
             </Text>
           </View>
@@ -264,20 +438,20 @@ export default function CameraScreen() {
         {/* Main Viewfinder / Preview Area */}
         <View style={styles.main}>
           <View style={styles.viewfinder}>
-            {cameraMode && permission?.granted ? (
+            {showLiveCamera && permission?.granted ? (
               <CameraView
                 ref={cameraRef}
                 style={StyleSheet.absoluteFill}
                 facing="back"
                 enableTorch={flashEnabled}
               />
-            ) : cameraMode && !permission?.granted ? (
+            ) : showLiveCamera && !permission?.granted ? (
               <View style={styles.permissionFallback}>
                 <MaterialIcons name="no-photography" size={32} color={colors.onPrimary} />
-                <Text style={[typography.titleMd, styles.permTitle]}>
+                <Text style={[t('titleMd'), styles.permTitle]}>
                   {s.cameraPermissionTitle}
                 </Text>
-                <Text style={[typography.bodyMd, styles.permBody]}>
+                <Text style={[t('bodyMd'), styles.permBody]}>
                   {s.cameraPermissionBody}
                 </Text>
                 <PrimaryButton label={s.grantPermission} onPress={requestPermission} />
@@ -289,7 +463,7 @@ export default function CameraScreen() {
                 resizeMode="cover"
                 accessibilityLabel={pillText}
               />
-            ) : (
+            ) : isMockMode ? (
               <Svg
                 width="100%"
                 height="100%"
@@ -341,11 +515,18 @@ export default function CameraScreen() {
                   </SvgText>
                 ))}
               </Svg>
+            ) : (
+              <View style={styles.permissionFallback}>
+                <MaterialIcons name="document-scanner" size={36} color={colors.onPrimary} />
+                <Text style={[t('bodyMd'), styles.permBody]}>
+                  {s.noPagesYet}
+                </Text>
+              </View>
             )}
 
             <QuadBlurOverlay
               quadrant={
-                !cameraMode && activePage && !activePage.legibility.is_legible
+                !showLiveCamera && activePage && activeIsBlurry
                   ? activePage.legibility.problem_quadrant
                   : null
               }
@@ -353,12 +534,53 @@ export default function CameraScreen() {
             />
           </View>
 
-          {/* Inline Legibility Alert Banner */}
-          {!cameraMode && activePage ? (
-            activeIsBlurry ? (
+          {/* Inline Scan Submission Error Banner (preserves captured photos for retry) */}
+          {scanError ? (
+            <View style={styles.errorBanner} accessibilityRole="alert">
+              <MaterialIcons name="error-outline" size={22} color={colors.error} />
+              <View style={styles.bannerTextWrap}>
+                <Text style={[t('labelMd'), styles.errorBannerTitle]}>
+                  {s.scanFailedTitle}
+                </Text>
+                <Text style={[t('bodyMd'), styles.errorBannerText]}>
+                  {scanError}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* Inline Legibility Status / Alert Banner */}
+          {!showLiveCamera && activePage ? (
+            activeIsChecking ? (
+              <View style={styles.checkingBanner}>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[t('bodyMd'), styles.checkingBannerText]}>
+                  {s.checkingLegibility}
+                </Text>
+              </View>
+            ) : activeHasError ? (
+              <View style={styles.errorBanner} accessibilityRole="alert">
+                <MaterialIcons name="wifi-off" size={22} color={colors.error} />
+                <View style={styles.bannerTextWrap}>
+                  <Text style={[t('bodyMd'), styles.errorBannerText]}>
+                    {activePage.legibilityError ?? s.legibilityCheckFailed}
+                  </Text>
+                  <Pressable
+                    onPress={handleRetryLegibility}
+                    accessibilityRole="button"
+                    accessibilityLabel={s.retryCheck}
+                    style={styles.inlineRetryBtn}
+                  >
+                    <Text style={[t('labelMd'), styles.inlineRetryText]}>
+                      {s.retryCheck}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : activeIsBlurry ? (
               <View style={styles.warningBanner} accessibilityRole="alert">
                 <MaterialIcons name="warning-amber" size={22} color={colors.warning} />
-                <Text style={[typography.bodyMd, styles.warningBannerText]}>
+                <Text style={[t('bodyMd'), styles.warningBannerText]}>
                   {language === 'kn'
                     ? activePage.legibility.message_kn
                     : activePage.legibility.message_en}
@@ -367,22 +589,24 @@ export default function CameraScreen() {
             ) : (
               <View style={styles.clearBanner}>
                 <MaterialIcons name="check-circle-outline" size={22} color={colors.safe} />
-                <Text style={[typography.bodyMd, styles.clearBannerText]}>
-                  {s.clearStatusBanner}
+                <Text style={[t('bodyMd'), styles.clearBannerText]}>
+                  {language === 'kn'
+                    ? activePage.legibility.message_kn
+                    : activePage.legibility.message_en || s.clearStatusBanner}
                 </Text>
               </View>
             )
           ) : null}
 
-          {/* Mock Legibility Toggle for offline demo inspection (removed when live API wired in Task 5) */}
-          {!cameraMode && activePage ? (
+          {/* Mock Legibility Toggle strictly gated behind EXPO_PUBLIC_USE_MOCK=true */}
+          {isMockMode && !showLiveCamera && activePage ? (
             <Pressable
               onPress={handleToggleMockLegibility}
               accessibilityRole="button"
               style={styles.demoToggleChip}
             >
               <MaterialIcons name="tune" size={16} color={colors.onPrimary} />
-              <Text style={[typography.labelSm, styles.demoToggleText]}>
+              <Text style={[t('labelSm'), styles.demoToggleText]}>
                 {activeIsBlurry ? s.previewClearToggle : s.previewBlurToggle}
               </Text>
             </Pressable>
@@ -404,7 +628,9 @@ export default function CameraScreen() {
             >
               {pages.map((page, idx) => {
                 const selected = idx === selectedIndex;
-                const blurry = !page.legibility.is_legible;
+                const checking = page.legibilityStatus === 'checking';
+                const errored = page.legibilityStatus === 'error';
+                const blurry = !checking && !errored && !page.legibility.is_legible;
                 return (
                   <Pressable
                     key={page.id}
@@ -412,15 +638,18 @@ export default function CameraScreen() {
                       setSelectedIndex(idx);
                       setCameraMode(false);
                     }}
+                    disabled={submitting}
                     accessibilityRole="button"
                     accessibilityLabel={s.pageThumbA11y(page.pageNumber, blurry)}
                     style={[
                       styles.thumb,
-                      blurry
-                        ? styles.thumbWarning
-                        : selected
-                          ? styles.thumbSelected
-                          : styles.thumbDefault,
+                      errored
+                        ? styles.thumbError
+                        : blurry
+                          ? styles.thumbWarning
+                          : selected
+                            ? styles.thumbSelected
+                            : styles.thumbDefault,
                     ]}
                   >
                     {page.uri ? (
@@ -441,11 +670,17 @@ export default function CameraScreen() {
                     <View
                       style={[
                         styles.thumbFooter,
-                        { backgroundColor: blurry ? colors.warning : colors.primary },
+                        {
+                          backgroundColor: errored
+                            ? colors.error
+                            : blurry
+                              ? colors.warning
+                              : colors.primary,
+                        },
                       ]}
                     >
-                      <Text style={[typography.labelSm, styles.thumbNum, tabularNums]}>
-                        {page.pageNumber}
+                      <Text style={[t('labelSm'), styles.thumbNum, tabularNums]}>
+                        {checking ? '…' : page.pageNumber}
                       </Text>
                     </View>
                   </Pressable>
@@ -455,12 +690,13 @@ export default function CameraScreen() {
               {pages.length < MAX_PAGES ? (
                 <Pressable
                   onPress={handleAddPagePress}
+                  disabled={busy || submitting}
                   accessibilityRole="button"
                   accessibilityLabel={s.addPage}
                   style={styles.addThumb}
                 >
                   <MaterialIcons name="add" size={20} color={colors.onSurfaceVariant} />
-                  <Text style={[typography.labelSm, styles.addThumbNum, tabularNums]}>
+                  <Text style={[t('labelSm'), styles.addThumbNum, tabularNums]}>
                     {pages.length + 1}
                   </Text>
                 </Pressable>
@@ -468,41 +704,63 @@ export default function CameraScreen() {
             </ScrollView>
 
             {/* Primary forward action when legible; secondary "Scan Anyway" override when blurry */}
-            {!hasAnyBlurry ? (
-              <Pressable
-                onPress={handleAnalyze}
-                accessibilityRole="button"
-                accessibilityLabel={s.analyzePages}
-                style={({ pressed }) => [
-                  styles.analyzePill,
-                  pressed ? styles.analyzePillPressed : null,
-                ]}
-              >
-                <Text style={[typography.labelMd, styles.analyzePillText]}>
-                  {s.analyzePages}
-                </Text>
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={handleAnalyze}
-                accessibilityRole="button"
-                accessibilityLabel={s.scanAnyway}
-                style={({ pressed }) => [
-                  styles.scanAnywayBtn,
-                  pressed ? styles.scanAnywayPressed : null,
-                ]}
-              >
-                <Text style={[typography.labelMd, styles.scanAnywayText]}>
-                  {s.scanAnyway}
-                </Text>
-              </Pressable>
-            )}
+            {pages.length > 0 ? (
+              !hasAnyBlurry ? (
+                <Pressable
+                  onPress={() => void handleAnalyze()}
+                  disabled={!canAnalyze}
+                  accessibilityRole="button"
+                  accessibilityLabel={s.analyzePages}
+                  accessibilityState={{ disabled: !canAnalyze, busy: submitting }}
+                  style={({ pressed }) => [
+                    styles.analyzePill,
+                    !canAnalyze ? styles.disabledBtn : null,
+                    pressed && canAnalyze ? styles.analyzePillPressed : null,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <Text style={[t('labelMd'), styles.analyzePillText]}>
+                      {s.analyzePages}
+                    </Text>
+                  )}
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => void handleAnalyze()}
+                  disabled={!canAnalyze}
+                  accessibilityRole="button"
+                  accessibilityLabel={s.scanAnyway}
+                  accessibilityState={{ disabled: !canAnalyze, busy: submitting }}
+                  style={({ pressed }) => [
+                    styles.scanAnywayBtn,
+                    !canAnalyze ? styles.disabledBtn : null,
+                    pressed && canAnalyze ? styles.scanAnywayPressed : null,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator size="small" color={colors.primary} />
+                  ) : (
+                    <Text style={[t('labelMd'), styles.scanAnywayText]}>
+                      {s.scanAnyway}
+                    </Text>
+                  )}
+                </Pressable>
+              )
+            ) : null}
           </View>
+
+          {submitting ? (
+            <Text style={[t('labelMd'), styles.submittingLabel]}>
+              {s.analyzingDocument}
+            </Text>
+          ) : null}
 
           <View style={styles.actions}>
             <PrimaryButton
               label={
-                cameraMode
+                showLiveCamera
                   ? s.capturePhoto
                   : activePage
                     ? s.retakePhoto
@@ -510,14 +768,15 @@ export default function CameraScreen() {
               }
               icon="photo-camera"
               loading={busy}
-              onPress={handleRetakePress}
+              disabled={submitting}
+              onPress={() => void handleRetakePress()}
             />
             <PrimaryButton
               label={s.uploadGallery}
               icon="photo-library"
               variant="secondary"
-              disabled={busy}
-              onPress={handlePickFromGallery}
+              disabled={busy || submitting}
+              onPress={() => void handlePickFromGallery()}
             />
           </View>
         </View>
@@ -636,6 +895,56 @@ const styles = StyleSheet.create({
     color: colors.onSafeContainer,
     flex: 1,
   },
+  checkingBanner: {
+    width: '100%',
+    borderRadius: radii.lg,
+    backgroundColor: colors.primaryContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.primary,
+    padding: spacing.gutterMd,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.gutterSm,
+  },
+  checkingBannerText: {
+    color: colors.onPrimaryContainer,
+    flex: 1,
+  },
+  errorBanner: {
+    width: '100%',
+    borderRadius: radii.lg,
+    backgroundColor: colors.errorContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    padding: spacing.gutterMd,
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.gutterSm,
+  },
+  bannerTextWrap: {
+    flex: 1,
+    gap: spacing.gutterXs,
+  },
+  errorBannerTitle: {
+    color: colors.onErrorContainer,
+  },
+  errorBannerText: {
+    color: colors.onErrorContainer,
+  },
+  inlineRetryBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    paddingHorizontal: spacing.gutterMd,
+    borderRadius: radii.full,
+    backgroundColor: colors.surfaceContainer,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    justifyContent: 'center',
+    marginTop: spacing.gutterXs,
+  },
+  inlineRetryText: {
+    color: colors.onErrorContainer,
+  },
   demoToggleChip: {
     alignSelf: 'center',
     minHeight: 36,
@@ -692,6 +1001,10 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: colors.warning,
   },
+  thumbError: {
+    borderWidth: 2,
+    borderColor: colors.error,
+  },
   thumbPlaceholder: {
     flex: 1,
     alignItems: 'center',
@@ -725,6 +1038,7 @@ const styles = StyleSheet.create({
   },
   analyzePill: {
     minHeight: layout.minTouchTarget,
+    minWidth: 120,
     paddingHorizontal: spacing.gutterMd,
     borderRadius: radii.md,
     backgroundColor: colors.primary,
@@ -740,6 +1054,7 @@ const styles = StyleSheet.create({
   },
   scanAnywayBtn: {
     minHeight: layout.minTouchTarget,
+    minWidth: 112,
     paddingHorizontal: spacing.gutterMd,
     borderRadius: radii.md,
     backgroundColor: colors.surface,
@@ -754,6 +1069,13 @@ const styles = StyleSheet.create({
   },
   scanAnywayText: {
     color: colors.primary,
+  },
+  disabledBtn: {
+    opacity: 0.5,
+  },
+  submittingLabel: {
+    color: colors.primary,
+    textAlign: 'center',
   },
   actions: {
     gap: spacing.gutterSm,
