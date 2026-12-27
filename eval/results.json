@@ -1,0 +1,402 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-27T07:30:41.048691Z",
+  "mode": "mock",
+  "is_live_llm_benchmark": false,
+  "mode_banner": "MODE: MOCK — NOT LIVE LLM BENCHMARK",
+  "disclaimer": "MOCK RUN — NOT A LIVE LLM BENCHMARK. Extractor and plain-prompt baseline used deterministic offline fixtures; only local OpenCV legibility, deterministic rules, and timing instrumentation executed.",
+  "tts_mode": "mock",
+  "ground_truth_path": "eval/ground_truth.example.json",
+  "dataset_dir": null,
+  "is_synthetic_example": true,
+  "sample_count": 2,
+  "metrics": {
+    "financial_accuracy": {
+      "overall": {
+        "matched": 19,
+        "total": 19,
+        "accuracy_pct": 100.0
+      },
+      "handwritten_subset": {
+        "matched": 1,
+        "total": 1,
+        "accuracy_pct": 100.0,
+        "override_flags_matched": 1,
+        "override_flags_total": 1
+      }
+    },
+    "omission_catch_rate": {
+      "kavach_deterministic": {
+        "caught": 6,
+        "total": 6,
+        "catch_rate_pct": 100.0
+      },
+      "baseline_plain_llm": {
+        "caught": 1,
+        "total": 6,
+        "catch_rate_pct": 16.67
+      },
+      "delta_pct": 83.33
+    },
+    "trap_detection": {
+      "kavach_deterministic": {
+        "caught": 5,
+        "total": 5,
+        "catch_rate_pct": 100.0
+      },
+      "baseline_plain_llm": {
+        "caught": 3,
+        "total": 5,
+        "catch_rate_pct": 60.0
+      },
+      "human_review_flag_accuracy": {
+        "matched": 2,
+        "total": 2,
+        "accuracy_pct": 100.0
+      }
+    },
+    "latency_ms": {
+      "legibility": {
+        "p50_ms": 133.335,
+        "p95_ms": 211.723,
+        "min_ms": 46.237,
+        "max_ms": 220.433,
+        "n": 2
+      },
+      "extractor": {
+        "p50_ms": 0.852,
+        "p95_ms": 1.533,
+        "min_ms": 0.096,
+        "max_ms": 1.609,
+        "n": 2
+      },
+      "rules": {
+        "p50_ms": 0.622,
+        "p95_ms": 0.991,
+        "min_ms": 0.211,
+        "max_ms": 1.032,
+        "n": 2
+      },
+      "tts": {
+        "p50_ms": 0.183,
+        "p95_ms": 0.267,
+        "min_ms": 0.091,
+        "max_ms": 0.276,
+        "n": 2
+      },
+      "total": {
+        "p50_ms": 134.993,
+        "p95_ms": 214.514,
+        "min_ms": 46.635,
+        "max_ms": 223.35,
+        "n": 2
+      }
+    },
+    "baseline_latency_ms": {
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
+      "min_ms": 0.002,
+      "max_ms": 0.004,
+      "n": 2
+    },
+    "baseline_error_count": 0
+  },
+  "samples": [
+    {
+      "sample_id": "synthetic-shop-lease-01",
+      "title": "Jayanagar Bakery Shop Lease (Synthetic)",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic_ground_truth": true,
+      "used_synthetic_images": true,
+      "extractor_is_mock": true,
+      "baseline_is_mock": true,
+      "baseline_label": "mock_baseline_not_live_llm",
+      "baseline_error": null,
+      "tts_is_mock": true,
+      "tts_audio_bytes": 8044,
+      "audio_summary_en": "Jayanagar Bakery Shop Lease: Printed rent is ₹22,000 per month, while true monthly cost is ₹31,000 per month. Found 3 walk-away trap(s) and 4 missing clause(s). Some items need human or CA review before signing.",
+      "legibility": {
+        "all_legible": true,
+        "pages": [
+          {
+            "is_legible": true,
+            "blur_score": 4289.95,
+            "brightness_score": 220.58,
+            "problem_quadrant": null,
+            "message_en": "Page is sharp and well-lit — ready to scan.",
+            "message_kn": "ಪುಟ ಸ್ಪಷ್ಟವಾಗಿದೆ ಮತ್ತು ಬೆಳಕು ಸರಿಯಾಗಿದೆ — ಸ್ಕ್ಯಾನ್ ಮಾಡಲು ಸಿದ್ಧವಾಗಿದೆ."
+          },
+          {
+            "is_legible": true,
+            "blur_score": 4297.4,
+            "brightness_score": 220.56,
+            "problem_quadrant": null,
+            "message_en": "Page is sharp and well-lit — ready to scan.",
+            "message_kn": "ಪುಟ ಸ್ಪಷ್ಟವಾಗಿದೆ ಮತ್ತು ಬೆಳಕು ಸರಿಯಾಗಿದೆ — ಸ್ಕ್ಯಾನ್ ಮಾಡಲು ಸಿದ್ಧವಾಗಿದೆ."
+          }
+        ]
+      },
+      "financial_fields": {
+        "matched": 10,
+        "total": 10,
+        "accuracy_pct": 100.0,
+        "handwritten_matched": 1,
+        "handwritten_total": 1,
+        "handwritten_accuracy_pct": 100.0,
+        "override_flags_matched": 1,
+        "override_flags_total": 1,
+        "details": {
+          "base_monthly_rent": {
+            "expected": 22000,
+            "actual": 22000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "effective_base_monthly_rent": {
+            "expected": 25000,
+            "actual": 25000.0,
+            "exact_match": true,
+            "is_handwritten": true
+          },
+          "cam_monthly": {
+            "expected": 3500,
+            "actual": 3500.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "security_deposit": {
+            "expected": 250000,
+            "actual": 250000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "annual_escalation_pct": {
+            "expected": 15,
+            "actual": 15.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "eviction_notice_days": {
+            "expected": 15,
+            "actual": 15,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "deposit_refund_days": {
+            "expected": null,
+            "actual": null,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "gst_treatment": {
+            "expected": "unspecified",
+            "actual": "unspecified",
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "printed_monthly_cost": {
+            "expected": 22000,
+            "actual": 22000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "true_monthly_cost": {
+            "expected": 31000,
+            "actual": 31000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          }
+        }
+      },
+      "omissions": {
+        "expected": [
+          "lease-missing-deposit-refund-timeline",
+          "lease-missing-bescom-submeter",
+          "lease-unspecified-gst",
+          "lease-missing-repair-split"
+        ],
+        "kavach_caught": [
+          "lease-missing-bescom-submeter",
+          "lease-missing-deposit-refund-timeline",
+          "lease-missing-repair-split",
+          "lease-unspecified-gst"
+        ],
+        "kavach_missed": [],
+        "kavach_catch_rate_pct": 100.0,
+        "baseline_caught": [
+          "lease-missing-deposit-refund-timeline"
+        ],
+        "baseline_missed": [
+          "lease-missing-bescom-submeter",
+          "lease-missing-repair-split",
+          "lease-unspecified-gst"
+        ],
+        "baseline_catch_rate_pct": 25.0
+      },
+      "traps": {
+        "expected": [
+          "lease-unilateral-forfeiture",
+          "lease-high-escalation",
+          "lease-arbitrary-eviction",
+          "lease-handwritten-override"
+        ],
+        "kavach_caught": [
+          "lease-arbitrary-eviction",
+          "lease-handwritten-override",
+          "lease-high-escalation",
+          "lease-unilateral-forfeiture"
+        ],
+        "baseline_caught": [
+          "lease-high-escalation",
+          "lease-unilateral-forfeiture"
+        ],
+        "expected_needs_human_review": true,
+        "kavach_needs_human_review": true,
+        "human_review_match": true
+      },
+      "latency_ms": {
+        "legibility": 220.433,
+        "extractor": 1.609,
+        "rules": 1.032,
+        "tts": 0.276,
+        "total": 223.35,
+        "baseline": 0.004
+      }
+    },
+    {
+      "sample_id": "synthetic-supplier-quote-01",
+      "title": "Sri Lakshmi Packaging Quote (Synthetic)",
+      "doc_type": "supplier_quote",
+      "business_profile": "udyam_micro",
+      "synthetic_ground_truth": true,
+      "used_synthetic_images": true,
+      "extractor_is_mock": true,
+      "baseline_is_mock": true,
+      "baseline_label": "mock_baseline_not_live_llm",
+      "baseline_error": null,
+      "tts_is_mock": true,
+      "tts_audio_bytes": 8044,
+      "audio_summary_en": "Sri Lakshmi Packaging Quote: Printed quote total is ₹42,000, and confirmed total value is ₹42,000. Found 1 walk-away trap(s) and 2 missing clause(s). Some items need human or CA review before signing.",
+      "legibility": {
+        "all_legible": true,
+        "pages": [
+          {
+            "is_legible": true,
+            "blur_score": 4245.61,
+            "brightness_score": 220.73,
+            "problem_quadrant": null,
+            "message_en": "Page is sharp and well-lit — ready to scan.",
+            "message_kn": "ಪುಟ ಸ್ಪಷ್ಟವಾಗಿದೆ ಮತ್ತು ಬೆಳಕು ಸರಿಯಾಗಿದೆ — ಸ್ಕ್ಯಾನ್ ಮಾಡಲು ಸಿದ್ಧವಾಗಿದೆ."
+          }
+        ]
+      },
+      "financial_fields": {
+        "matched": 9,
+        "total": 9,
+        "accuracy_pct": 100.0,
+        "handwritten_matched": 0,
+        "handwritten_total": 0,
+        "handwritten_accuracy_pct": null,
+        "override_flags_matched": 0,
+        "override_flags_total": 0,
+        "details": {
+          "quoted_amount": {
+            "expected": 42000,
+            "actual": 42000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "effective_quoted_amount": {
+            "expected": 42000,
+            "actual": 42000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "freight_or_packing_fee": {
+            "expected": 0,
+            "actual": 0.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "payment_days": {
+            "expected": 90,
+            "actual": 90,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "has_written_agreement": {
+            "expected": true,
+            "actual": true,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "gst_treatment": {
+            "expected": "unspecified",
+            "actual": "unspecified",
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "damaged_return_window_days": {
+            "expected": null,
+            "actual": null,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "printed_monthly_cost": {
+            "expected": 42000,
+            "actual": 42000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          },
+          "true_monthly_cost": {
+            "expected": 42000,
+            "actual": 42000.0,
+            "exact_match": true,
+            "is_handwritten": false
+          }
+        }
+      },
+      "omissions": {
+        "expected": [
+          "quote-unspecified-gst",
+          "quote-missing-damaged-return-window"
+        ],
+        "kavach_caught": [
+          "quote-missing-damaged-return-window",
+          "quote-unspecified-gst"
+        ],
+        "kavach_missed": [],
+        "kavach_catch_rate_pct": 100.0,
+        "baseline_caught": [],
+        "baseline_missed": [
+          "quote-missing-damaged-return-window",
+          "quote-unspecified-gst"
+        ],
+        "baseline_catch_rate_pct": 0.0
+      },
+      "traps": {
+        "expected": [
+          "quote-payment-over-45-review"
+        ],
+        "kavach_caught": [
+          "quote-payment-over-45-review"
+        ],
+        "baseline_caught": [
+          "quote-payment-over-45-review"
+        ],
+        "expected_needs_human_review": true,
+        "kavach_needs_human_review": true,
+        "human_review_match": true
+      },
+      "latency_ms": {
+        "legibility": 46.237,
+        "extractor": 0.096,
+        "rules": 0.211,
+        "tts": 0.091,
+        "total": 46.635,
+        "baseline": 0.002
+      }
+    }
+  ]
+}

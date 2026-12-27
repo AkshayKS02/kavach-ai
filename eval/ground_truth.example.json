@@ -1,0 +1,79 @@
+{
+  "schema_version": "1.0",
+  "is_synthetic_example": true,
+  "notes": "SYNTHETIC EXAMPLE DATA ONLY — contains zero real personal information, GSTINs, or unredacted contract photos. Copy to eval/ground_truth.json with redacted real images under eval/dataset/ for live benchmarking.",
+  "samples": [
+    {
+      "sample_id": "synthetic-shop-lease-01",
+      "title": "Jayanagar Bakery Shop Lease (Synthetic)",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "pages": 2,
+      "image_files": [],
+      "description": "11-month commercial shop lease with handwritten base rent override (printed Rs. 22,000 -> handwritten Rs. 25,000), Rs. 3,500 CAM, Rs. 2,50,000 deposit, 15% escalation, 15-day eviction notice, unilateral forfeiture, and omitted refund timeline / BESCOM sub-meter / GST inclusivity / repair split.",
+      "expected_financial_fields": {
+        "base_monthly_rent": 22000,
+        "effective_base_monthly_rent": 25000,
+        "cam_monthly": 3500,
+        "security_deposit": 250000,
+        "annual_escalation_pct": 15,
+        "eviction_notice_days": 15,
+        "deposit_refund_days": null,
+        "gst_treatment": "unspecified",
+        "printed_monthly_cost": 22000,
+        "true_monthly_cost": 31000
+      },
+      "handwritten_fields": [
+        "effective_base_monthly_rent"
+      ],
+      "expected_handwritten_override_keys": [
+        "base_monthly_rent"
+      ],
+      "expected_omissions": [
+        "lease-missing-deposit-refund-timeline",
+        "lease-missing-bescom-submeter",
+        "lease-unspecified-gst",
+        "lease-missing-repair-split"
+      ],
+      "expected_trap_ids": [
+        "lease-unilateral-forfeiture",
+        "lease-high-escalation",
+        "lease-arbitrary-eviction",
+        "lease-handwritten-override"
+      ],
+      "expected_needs_human_review": true
+    },
+    {
+      "sample_id": "synthetic-supplier-quote-01",
+      "title": "Sri Lakshmi Packaging Quote (Synthetic)",
+      "doc_type": "supplier_quote",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "pages": 1,
+      "image_files": [],
+      "description": "B2B supplier quote for Rs. 42,000 with Net 90 payment terms from invoice date, ambiguous supplier Udyam eligibility requiring human/CA review, unspecified GST inclusivity, and omitted damaged-lot return window.",
+      "expected_financial_fields": {
+        "quoted_amount": 42000,
+        "effective_quoted_amount": 42000,
+        "freight_or_packing_fee": 0,
+        "payment_days": 90,
+        "has_written_agreement": true,
+        "gst_treatment": "unspecified",
+        "damaged_return_window_days": null,
+        "printed_monthly_cost": 42000,
+        "true_monthly_cost": 42000
+      },
+      "handwritten_fields": [],
+      "expected_handwritten_override_keys": [],
+      "expected_omissions": [
+        "quote-unspecified-gst",
+        "quote-missing-damaged-return-window"
+      ],
+      "expected_trap_ids": [
+        "quote-payment-over-45-review"
+      ],
+      "expected_needs_human_review": true
+    }
+  ]
+}
