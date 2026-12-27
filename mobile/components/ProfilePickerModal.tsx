@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { PROFILE_OPTIONS, getProfileLabel, getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import type { BusinessProfile, Language } from '@/types/api';
 
 interface ProfilePickerModalProps {
@@ -18,6 +19,7 @@ export function ProfilePickerModal({
 }: ProfilePickerModalProps) {
   const [visible, setVisible] = useState(false);
   const s = getStrings(language);
+  const t = useTypography();
   const activeLabel = getProfileLabel(value, language);
 
   return (
@@ -34,7 +36,7 @@ export function ProfilePickerModal({
         <View style={styles.triggerLeft}>
           <MaterialIcons name="verified-user" size={20} color={colors.primary} />
           <Text
-            style={[typography.labelMd, styles.triggerText]}
+            style={[t('labelMd'), styles.triggerText]}
             numberOfLines={1}
           >
             {`${s.profilePrefix}: ${activeLabel}`}
@@ -53,10 +55,10 @@ export function ProfilePickerModal({
           <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
             <View style={styles.sheetHeader}>
               <View style={styles.sheetHeaderText}>
-                <Text style={[typography.titleLg, styles.sheetTitle]}>
+                <Text style={[t('titleLg'), styles.sheetTitle]}>
                   {s.profileSheetTitle}
                 </Text>
-                <Text style={[typography.labelMd, styles.sheetSubtitle]}>
+                <Text style={[t('labelMd'), styles.sheetSubtitle]}>
                   {s.profileSheetSubtitle}
                 </Text>
               </View>
@@ -94,7 +96,7 @@ export function ProfilePickerModal({
                     <View style={styles.optionTextWrap}>
                       <Text
                         style={[
-                          typography.titleMd,
+                          t('titleMd'),
                           {
                             color: selected
                               ? colors.onPrimaryContainer
@@ -106,8 +108,7 @@ export function ProfilePickerModal({
                       </Text>
                       <Text
                         style={[
-                          typography.labelSm,
-                          styles.optionHelper,
+                          t('labelSm'),
                           {
                             color: selected
                               ? colors.onPrimaryContainer
@@ -244,8 +245,5 @@ const styles = StyleSheet.create({
   optionTextWrap: {
     flex: 1,
     gap: spacing.gutterXs,
-  },
-  optionHelper: {
-    fontWeight: '400',
   },
 });

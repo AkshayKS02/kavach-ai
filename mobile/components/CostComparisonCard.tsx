@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import { formatINR } from '@/utils/format';
 import type { CostBreakdown, DocType, Language } from '@/types/api';
 
@@ -17,6 +18,7 @@ export function CostComparisonCard({
   language,
 }: CostComparisonCardProps) {
   const s = getStrings(language);
+  const t = useTypography();
   const isLease = docType === 'shop_lease';
   const heading = isLease ? s.trueEffectiveCost : s.trueEffectiveQuoteCost;
   const printedLabel = isLease ? s.printedRent : s.printedQuote;
@@ -25,12 +27,12 @@ export function CostComparisonCard({
 
   return (
     <View style={styles.card}>
-      <Text style={[typography.titleMd, styles.heading]}>{heading}</Text>
+      <Text style={[t('titleMd'), styles.heading]}>{heading}</Text>
 
       <View style={styles.grid}>
         <View style={styles.printedBox}>
-          <Text style={[typography.labelSm, styles.printedLabel]}>{printedLabel}</Text>
-          <Text style={[typography.headlineMd, styles.printedValue, tabularNums]}>
+          <Text style={[t('labelSm'), styles.printedLabel]}>{printedLabel}</Text>
+          <Text style={[t('headlineMd'), styles.printedValue, tabularNums]}>
             {formatINR(cost.printed_monthly_cost)}
           </Text>
         </View>
@@ -38,7 +40,7 @@ export function CostComparisonCard({
         <View style={hasIncrease ? styles.trueBoxAlert : styles.printedBox}>
           <Text
             style={[
-              typography.labelSm,
+              t('labelSm'),
               hasIncrease ? styles.trueLabelAlert : styles.printedLabel,
             ]}
           >
@@ -46,7 +48,7 @@ export function CostComparisonCard({
           </Text>
           <Text
             style={[
-              typography.headlineMd,
+              t('headlineMd'),
               hasIncrease ? styles.trueValueAlert : styles.printedValue,
               tabularNums,
             ]}
@@ -60,7 +62,7 @@ export function CostComparisonCard({
         <View style={styles.chipsWrap}>
           {cost.add_ons.map((addon, idx) => (
             <View key={`${addon.label}-${idx}`} style={styles.chip}>
-              <Text style={[typography.labelSm, styles.chipText, tabularNums]}>
+              <Text style={[t('labelSm'), styles.chipText, tabularNums]}>
                 {addon.label}
               </Text>
             </View>

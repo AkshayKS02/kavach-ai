@@ -247,11 +247,6 @@ export function useKannadaAudio({
       }
     }
 
-    if (hasRemoteAudio && !remoteFailed && !status.isLoaded) {
-      // Remote audio failed to load in time or errored; gracefully fall back to speech.
-      setRemoteFailed(true);
-    }
-
     if (fallbackPlaying) {
       stop();
     } else {

@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBadge, type StatusBadgeVariant } from '@/components/StatusBadge';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import type { Finding, Language } from '@/types/api';
 
 interface FindingCardProps {
@@ -20,6 +21,7 @@ export function FindingCard({
   onPress,
 }: FindingCardProps) {
   const s = getStrings(language);
+  const t = useTypography();
   const title = language === 'kn' ? finding.title_kn : finding.title_en;
   const summary = language === 'kn' ? finding.summary_kn : finding.summary_en;
 
@@ -57,7 +59,7 @@ export function FindingCard({
                 },
               ]}
             >
-              <Text style={[typography.labelSm, styles.numText]}>{indexNumber}</Text>
+              <Text style={[t('labelSm'), styles.numText]}>{indexNumber}</Text>
             </View>
           ) : null}
           <StatusBadge variant={badgeVariant} label={badgeLabel} showIcon={false} />
@@ -65,8 +67,8 @@ export function FindingCard({
         <MaterialIcons name="chevron-right" size={20} color={colors.onSurfaceVariant} />
       </View>
 
-      <Text style={[typography.titleMd, styles.title]}>{title}</Text>
-      <Text style={[typography.bodyMd, styles.summary]}>{summary}</Text>
+      <Text style={[t('titleMd'), styles.title]}>{title}</Text>
+      <Text style={[t('bodyMd'), styles.summary]}>{summary}</Text>
     </Pressable>
   );
 }

@@ -1,7 +1,8 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 
 export type ButtonVariant = 'primary' | 'whatsapp' | 'secondary' | 'ghost';
 
@@ -24,6 +25,7 @@ export function PrimaryButton({
   loading = false,
   accessibilityLabel,
 }: PrimaryButtonProps) {
+  const t = useTypography();
   const isDisabled = disabled || loading;
 
   const palette = (() => {
@@ -85,7 +87,7 @@ export function PrimaryButton({
       ) : (
         <View style={styles.content}>
           {icon ? <MaterialIcons name={icon} size={20} color={palette.fg} /> : null}
-          <Text style={[typography.labelLg, styles.label, { color: palette.fg }]}>
+          <Text style={[t('labelLg'), styles.label, { color: palette.fg }]}>
             {label}
           </Text>
         </View>

@@ -1,7 +1,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
-import { colors, radii, spacing, typography } from '@/constants/theme';
+import { colors, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 
 export type StatusBadgeVariant = 'error' | 'warning' | 'safe' | 'verified';
 
@@ -47,6 +48,7 @@ export function StatusBadge({
   showIcon = true,
 }: StatusBadgeProps) {
   const cfg = VARIANT_CONFIG[variant];
+  const t = useTypography();
 
   return (
     <View
@@ -57,7 +59,7 @@ export function StatusBadge({
       {showIcon ? (
         <MaterialIcons name={cfg.icon} size={16} color={cfg.fg} />
       ) : null}
-      <Text style={[typography.labelSm, styles.label, { color: cfg.fg }]}>
+      <Text style={[t('labelSm'), styles.label, { color: cfg.fg }]}>
         {label}
       </Text>
     </View>

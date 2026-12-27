@@ -21,8 +21,9 @@ import { AppContainer } from '@/components/AppContainer';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { QuadBlurOverlay } from '@/components/QuadBlurOverlay';
 import { getDocShortLabel, getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
+import { useTypography } from '@/hooks/useTypography';
 import { apiClient, type UploadImageFile } from '@/services/api';
 import { getOrCreateDeviceId } from '@/services/deviceId';
 import { prepareImageForUpload } from '@/services/imagePrep';
@@ -71,6 +72,7 @@ export default function CameraScreen() {
     upsertScanReport,
   } = useApp();
   const s = getStrings(language);
+  const t = useTypography();
 
   const docType: DocType =
     params.docType === 'supplier_quote' ? 'supplier_quote' : 'shop_lease';
@@ -162,10 +164,12 @@ export default function CameraScreen() {
 
   const addOrReplacePreparedPage = async (
     rawUri: string,
-    knownSize?: { width?: number; height?: number }
+    knownSize?: { width?: number; height?: number },
+    overrideTargetIndex?: number
   ) => {
     setScanError(null);
-    const targetIndex = selectedIndex < pages.length ? selectedIndex : pages.length;
+    const candidateIndex = overrideTargetIndex ?? selectedIndex;
+    const targetIndex = candidateIndex < pages.length ? candidateIndex : pages.length;
     const nextPageNumber =
       targetIndex < pages.length ? pages[targetIndex].pageNumber : pages.length + 1;
     const pageId = `page-${Date.now()}-${nextPageNumber}`;
@@ -245,7 +249,7 @@ export default function CameraScreen() {
     }
   };
 
-  const handlePickFromGallery = async () => {
+  const handlePickFromGallery = async (overrideTargetIndex?: number) => {
     try {
       const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!perm.granted) {
@@ -260,10 +264,14 @@ export default function CameraScreen() {
       });
       const asset = !result.canceled ? result.assets[0] : undefined;
       if (asset?.uri) {
-        await addOrReplacePreparedPage(asset.uri, {
-          width: asset.width,
-          height: asset.height,
-        });
+        await addOrReplacePreparedPage(
+          asset.uri,
+          {
+            width: asset.width,
+            height: asset.height,
+          },
+          overrideTargetIndex
+        );
       }
     } catch {
       Alert.alert(s.galleryErrorTitle, s.galleryErrorBody);
@@ -293,8 +301,9 @@ export default function CameraScreen() {
 
   const handleAddPagePress = async () => {
     if (Platform.OS === 'web') {
-      setSelectedIndex(pages.length);
-      await handlePickFromGallery();
+      const nextIndex = pages.length;
+      setSelectedIndex(nextIndex);
+      await handlePickFromGallery(nextIndex);
       return;
     }
     if (!permission?.granted) {
@@ -403,7 +412,7 @@ export default function CameraScreen() {
           </Pressable>
 
           <View style={styles.pagePill}>
-            <Text style={[typography.labelMd, styles.pagePillText, tabularNums]}>
+            <Text style={[t('labelMd'), styles.pagePillText, tabularNums]}>
               {pillText}
             </Text>
           </View>
@@ -439,10 +448,10 @@ export default function CameraScreen() {
             ) : showLiveCamera && !permission?.granted ? (
               <View style={styles.permissionFallback}>
                 <MaterialIcons name="no-photography" size={32} color={colors.onPrimary} />
-                <Text style={[typography.titleMd, styles.permTitle]}>
+                <Text style={[t('titleMd'), styles.permTitle]}>
                   {s.cameraPermissionTitle}
                 </Text>
-                <Text style={[typography.bodyMd, styles.permBody]}>
+                <Text style={[t('bodyMd'), styles.permBody]}>
                   {s.cameraPermissionBody}
                 </Text>
                 <PrimaryButton label={s.grantPermission} onPress={requestPermission} />
@@ -509,7 +518,7 @@ export default function CameraScreen() {
             ) : (
               <View style={styles.permissionFallback}>
                 <MaterialIcons name="document-scanner" size={36} color={colors.onPrimary} />
-                <Text style={[typography.bodyMd, styles.permBody]}>
+                <Text style={[t('bodyMd'), styles.permBody]}>
                   {s.noPagesYet}
                 </Text>
               </View>
@@ -530,10 +539,10 @@ export default function CameraScreen() {
             <View style={styles.errorBanner} accessibilityRole="alert">
               <MaterialIcons name="error-outline" size={22} color={colors.error} />
               <View style={styles.bannerTextWrap}>
-                <Text style={[typography.labelMd, styles.errorBannerTitle]}>
+                <Text style={[t('labelMd'), styles.errorBannerTitle]}>
                   {s.scanFailedTitle}
                 </Text>
-                <Text style={[typography.bodyMd, styles.errorBannerText]}>
+                <Text style={[t('bodyMd'), styles.errorBannerText]}>
                   {scanError}
                 </Text>
               </View>
@@ -545,7 +554,7 @@ export default function CameraScreen() {
             activeIsChecking ? (
               <View style={styles.checkingBanner}>
                 <ActivityIndicator size="small" color={colors.primary} />
-                <Text style={[typography.bodyMd, styles.checkingBannerText]}>
+                <Text style={[t('bodyMd'), styles.checkingBannerText]}>
                   {s.checkingLegibility}
                 </Text>
               </View>
@@ -553,7 +562,7 @@ export default function CameraScreen() {
               <View style={styles.errorBanner} accessibilityRole="alert">
                 <MaterialIcons name="wifi-off" size={22} color={colors.error} />
                 <View style={styles.bannerTextWrap}>
-                  <Text style={[typography.bodyMd, styles.errorBannerText]}>
+                  <Text style={[t('bodyMd'), styles.errorBannerText]}>
                     {activePage.legibilityError ?? s.legibilityCheckFailed}
                   </Text>
                   <Pressable
@@ -562,7 +571,7 @@ export default function CameraScreen() {
                     accessibilityLabel={s.retryCheck}
                     style={styles.inlineRetryBtn}
                   >
-                    <Text style={[typography.labelMd, styles.inlineRetryText]}>
+                    <Text style={[t('labelMd'), styles.inlineRetryText]}>
                       {s.retryCheck}
                     </Text>
                   </Pressable>
@@ -571,7 +580,7 @@ export default function CameraScreen() {
             ) : activeIsBlurry ? (
               <View style={styles.warningBanner} accessibilityRole="alert">
                 <MaterialIcons name="warning-amber" size={22} color={colors.warning} />
-                <Text style={[typography.bodyMd, styles.warningBannerText]}>
+                <Text style={[t('bodyMd'), styles.warningBannerText]}>
                   {language === 'kn'
                     ? activePage.legibility.message_kn
                     : activePage.legibility.message_en}
@@ -580,7 +589,7 @@ export default function CameraScreen() {
             ) : (
               <View style={styles.clearBanner}>
                 <MaterialIcons name="check-circle-outline" size={22} color={colors.safe} />
-                <Text style={[typography.bodyMd, styles.clearBannerText]}>
+                <Text style={[t('bodyMd'), styles.clearBannerText]}>
                   {language === 'kn'
                     ? activePage.legibility.message_kn
                     : activePage.legibility.message_en || s.clearStatusBanner}
@@ -597,7 +606,7 @@ export default function CameraScreen() {
               style={styles.demoToggleChip}
             >
               <MaterialIcons name="tune" size={16} color={colors.onPrimary} />
-              <Text style={[typography.labelSm, styles.demoToggleText]}>
+              <Text style={[t('labelSm'), styles.demoToggleText]}>
                 {activeIsBlurry ? s.previewClearToggle : s.previewBlurToggle}
               </Text>
             </Pressable>
@@ -670,7 +679,7 @@ export default function CameraScreen() {
                         },
                       ]}
                     >
-                      <Text style={[typography.labelSm, styles.thumbNum, tabularNums]}>
+                      <Text style={[t('labelSm'), styles.thumbNum, tabularNums]}>
                         {checking ? '…' : page.pageNumber}
                       </Text>
                     </View>
@@ -687,7 +696,7 @@ export default function CameraScreen() {
                   style={styles.addThumb}
                 >
                   <MaterialIcons name="add" size={20} color={colors.onSurfaceVariant} />
-                  <Text style={[typography.labelSm, styles.addThumbNum, tabularNums]}>
+                  <Text style={[t('labelSm'), styles.addThumbNum, tabularNums]}>
                     {pages.length + 1}
                   </Text>
                 </Pressable>
@@ -712,7 +721,7 @@ export default function CameraScreen() {
                   {submitting ? (
                     <ActivityIndicator size="small" color={colors.onPrimary} />
                   ) : (
-                    <Text style={[typography.labelMd, styles.analyzePillText]}>
+                    <Text style={[t('labelMd'), styles.analyzePillText]}>
                       {s.analyzePages}
                     </Text>
                   )}
@@ -733,7 +742,7 @@ export default function CameraScreen() {
                   {submitting ? (
                     <ActivityIndicator size="small" color={colors.primary} />
                   ) : (
-                    <Text style={[typography.labelMd, styles.scanAnywayText]}>
+                    <Text style={[t('labelMd'), styles.scanAnywayText]}>
                       {s.scanAnyway}
                     </Text>
                   )}
@@ -743,7 +752,7 @@ export default function CameraScreen() {
           </View>
 
           {submitting ? (
-            <Text style={[typography.labelMd, styles.submittingLabel]}>
+            <Text style={[t('labelMd'), styles.submittingLabel]}>
               {s.analyzingDocument}
             </Text>
           ) : null}

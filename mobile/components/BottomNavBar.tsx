@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import type { Language } from '@/types/api';
 
 interface BottomNavBarProps {
@@ -23,6 +24,7 @@ export function BottomNavBar({
 }: BottomNavBarProps) {
   const insets = useSafeAreaInsets();
   const s = getStrings(language);
+  const t = useTypography();
   const homeActive = activeTab === 'index';
   const historyActive = activeTab === 'history';
 
@@ -48,7 +50,7 @@ export function BottomNavBar({
           />
           <Text
             style={[
-              typography.labelSm,
+              t('labelSm'),
               { color: homeActive ? colors.primary : colors.onSurfaceVariant },
             ]}
           >
@@ -68,7 +70,7 @@ export function BottomNavBar({
           >
             <MaterialIcons name="document-scanner" size={26} color={colors.onPrimary} />
           </Pressable>
-          <Text style={[typography.labelSm, styles.scanLabel]}>{s.navScan}</Text>
+          <Text style={[t('labelSm'), styles.scanLabel]}>{s.navScan}</Text>
         </View>
 
         <Pressable
@@ -85,7 +87,7 @@ export function BottomNavBar({
           />
           <Text
             style={[
-              typography.labelSm,
+              t('labelSm'),
               { color: historyActive ? colors.primary : colors.onSurfaceVariant },
             ]}
           >

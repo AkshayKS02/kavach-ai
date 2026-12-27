@@ -58,6 +58,9 @@ export default function ReportScreen() {
   const availablePages = useMemo(() => {
     if (!report) return [1];
     const pages = new Set<number>();
+    for (let page = 1; page <= report.image_urls.length; page += 1) {
+      pages.add(page);
+    }
     report.findings.forEach((f) => {
       if (f.page_number !== null) {
         pages.add(f.page_number);
@@ -418,7 +421,6 @@ const styles = StyleSheet.create({
     color: colors.onSurfaceVariant,
     textAlign: 'center',
     paddingHorizontal: spacing.gutterSm,
-    fontWeight: '400',
   },
   notFoundWrap: {
     flex: 1,

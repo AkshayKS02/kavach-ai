@@ -2,7 +2,8 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { getStrings } from '@/constants/i18n';
-import { colors, layout, radii, spacing, tabularNums, typography } from '@/constants/theme';
+import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
+import { useTypography } from '@/hooks/useTypography';
 import { formatDuration } from '@/utils/format';
 import type { Language } from '@/types/api';
 
@@ -30,6 +31,7 @@ export function KannadaAudioPlayer({
   subtitle,
 }: KannadaAudioPlayerProps) {
   const s = getStrings(language);
+  const t = useTypography();
   const activeBars = Math.round(
     Math.max(0, Math.min(1, progress)) * WAVEFORM_HEIGHTS.length
   );
@@ -60,10 +62,10 @@ export function KannadaAudioPlayer({
 
         <View style={styles.meta}>
           <View style={styles.labelRow}>
-            <Text style={[typography.labelMd, styles.label]} numberOfLines={1}>
+            <Text style={[t('labelMd'), styles.label]} numberOfLines={1}>
               {label}
             </Text>
-            <Text style={[typography.labelSm, styles.time, tabularNums]}>
+            <Text style={[t('labelSm'), styles.time, tabularNums]}>
               {displayTime}
             </Text>
           </View>
@@ -85,7 +87,7 @@ export function KannadaAudioPlayer({
               />
             ))}
             {subtitle ? (
-              <Text style={[typography.labelSm, styles.subtitle]} numberOfLines={1}>
+              <Text style={[t('labelSm'), styles.subtitle]} numberOfLines={1}>
                 {subtitle}
               </Text>
             ) : null}

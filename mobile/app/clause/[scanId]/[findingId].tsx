@@ -437,7 +437,6 @@ const styles = StyleSheet.create({
   audioFallbackNote: {
     color: colors.onSurfaceVariant,
     textAlign: 'center',
-    fontWeight: '400',
   },
   hintText: {
     color: colors.onSurfaceVariant,
@@ -462,7 +461,6 @@ const styles = StyleSheet.create({
   disclaimer: {
     color: colors.onSurfaceVariant,
     textAlign: 'center',
-    fontWeight: '400',
   },
   footer: {
     position: 'absolute',

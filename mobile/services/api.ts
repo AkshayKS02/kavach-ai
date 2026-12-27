@@ -206,8 +206,29 @@ function validateScanSummariesPayload(data: unknown): ScanSummary[] {
 function parseErrorDetail(bodyText: string, status: number): string {
   try {
     const parsed = JSON.parse(bodyText) as unknown;
-    if (isRecord(parsed) && typeof parsed.detail === 'string' && parsed.detail.trim()) {
-      return parsed.detail.trim();
+    if (isRecord(parsed)) {
+      if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+      if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
+        const messages = parsed.detail
+          .map((item) => {
+            if (typeof item === 'string') return item.trim();
+            if (isRecord(item) && typeof item.msg === 'string') {
+              const loc = Array.isArray(item.loc)
+                ? item.loc
+                    .filter((part) => typeof part === 'string' || typeof part === 'number')
+                    .join('.')
+                : '';
+              return loc ? `${loc}: ${item.msg.trim()}` : item.msg.trim();
+            }
+            return '';
+          })
+          .filter(Boolean);
+        if (messages.length > 0) {
+          return messages.join('; ');
+        }
+      }
     }
   } catch {
     // Fall through to status-specific copy.

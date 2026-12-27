@@ -23,6 +23,18 @@ function resolveTscBin() {
   throw new Error('Could not find tsc binary. Install mobile deps or link node_modules first.');
 }
 
+function resolveNodeModulesDir() {
+  const localNm = path.join(mobileRoot, 'node_modules');
+  if (fs.existsSync(localNm)) {
+    return localNm;
+  }
+  const tmpNm = '/tmp/kavach-mobile-nm/node_modules';
+  if (fs.existsSync(tmpNm)) {
+    return tmpNm;
+  }
+  throw new Error('Could not find node_modules directory.');
+}
+
 function walkSourceFiles(dir) {
   const results = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,6 +57,7 @@ const require = createRequire(import.meta.url);
 async function main() {
   try {
     const tscBin = resolveTscBin();
+    const nmDir = resolveNodeModulesDir();
     const tsconfigPath = path.join(outDir, 'tsconfig.verify.json');
     fs.writeFileSync(
       tsconfigPath,
@@ -60,8 +73,10 @@ async function main() {
             esModuleInterop: true,
             skipLibCheck: true,
             baseUrl: mobileRoot,
+            typeRoots: [path.join(nmDir, '@types')],
             paths: {
-              'react-native': ['node_modules/react-native/types_generated/index.d.ts'],
+              'react-native': [path.join(nmDir, 'react-native', 'types_generated', 'index.d.ts')],
+              '*': [path.join(nmDir, '*')],
             },
           },
           files: [
@@ -290,8 +305,8 @@ async function main() {
       assert.equal(scanBody.getAll('files[]').length, 2);
     });
 
-    // 7. Error handling: 404, 413, timeout
-    await check('API error parsing (404, 413, 502) and timeout abort', async () => {
+    // 7. Error handling: 404, 413, 422, timeout
+    await check('API error parsing (404, 413, 422, 502) and timeout abort', async () => {
       const errorClient = (status, body) =>
         apiMod.createApiClient({
           baseUrl: 'https://kavach.test',
@@ -306,6 +321,17 @@ async function main() {
       await assert.rejects(
         () => errorClient(404, JSON.stringify({ detail: 'Scan not found.' })).getScanReport('x', 'd'),
         (err) => err instanceof apiMod.ApiError && err.status === 404 && err.message === 'Scan not found.' && err.retryable === false
+      );
+      await assert.rejects(
+        () =>
+          errorClient(
+            422,
+            JSON.stringify({ detail: [{ loc: ['body', 'doc_type'], msg: 'Input should be shop_lease' }] })
+          ).listScans('d'),
+        (err) =>
+          err instanceof apiMod.ApiError &&
+          err.status === 422 &&
+          err.message.includes('body.doc_type: Input should be shop_lease')
       );
       await assert.rejects(
         () => errorClient(413, '').listScans('d'),
