@@ -676,19 +676,21 @@ def evaluate_sample(
     override_keys_expected = set(sample.expected_handwritten_override_keys)
     override_flags_matched = len(override_keys_expected & override_keys_actual)
 
-    # Score omissions, traps, and human-review flag
+    # Score omissions, traps, and human-review flag (deduplicate preserving order
+    # so accidental repeats in ground truth cannot skew denominators).
     kavach_omissions = {f.id for f in findings if f.is_omission}
     kavach_traps = {f.id for f in findings if not f.is_omission}
     kavach_needs_review = any(f.needs_human_review for f in findings)
 
-    expected_omissions = list(sample.expected_omissions)
+    expected_omissions = list(dict.fromkeys(sample.expected_omissions))
     expected_omission_set = set(expected_omissions)
     kavach_caught_omissions = sorted(expected_omission_set & kavach_omissions)
     kavach_missed_omissions = sorted(expected_omission_set - kavach_omissions)
     baseline_caught_omissions = sorted(expected_omission_set & baseline.detected_omissions)
     baseline_missed_omissions = sorted(expected_omission_set - baseline.detected_omissions)
 
-    expected_trap_set = set(sample.expected_trap_ids)
+    expected_traps = list(dict.fromkeys(sample.expected_trap_ids))
+    expected_trap_set = set(expected_traps)
     kavach_caught_traps = sorted(expected_trap_set & kavach_traps)
     baseline_caught_traps = sorted(expected_trap_set & baseline.detected_traps)
 
@@ -735,7 +737,7 @@ def evaluate_sample(
             "baseline_catch_rate_pct": _safe_pct(len(baseline_caught_omissions), len(expected_omissions)),
         },
         "traps": {
-            "expected": list(sample.expected_trap_ids),
+            "expected": expected_traps,
             "kavach_caught": kavach_caught_traps,
             "baseline_caught": baseline_caught_traps,
             "expected_needs_human_review": sample.expected_needs_human_review,
@@ -814,6 +816,7 @@ def run_evaluation(
     trap_baseline = sum(len(s["traps"]["baseline_caught"]) for s in sample_results)
     rev_items = [s["traps"]["human_review_match"] for s in sample_results if s["traps"]["human_review_match"] is not None]
     rev_matched = sum(1 for item in rev_items if item is True)
+    baseline_error_count = sum(1 for s in sample_results if s["baseline_error"] is not None)
 
     disclaimer = (
         "MOCK RUN — NOT A LIVE LLM BENCHMARK. Extractor and plain-prompt baseline used "
@@ -890,6 +893,7 @@ def run_evaluation(
             "baseline_latency_ms": summarize_latencies(
                 [s["latency_ms"]["baseline"] for s in sample_results]
             ),
+            "baseline_error_count": baseline_error_count,
         },
         "samples": sample_results,
     }
@@ -912,13 +916,16 @@ def render_markdown_report(results: dict[str, Any]) -> str:
     lat = results["metrics"]["latency_ms"]
     base_lat = results["metrics"]["baseline_latency_ms"]
 
+    baseline_tag = " (mock)" if not results["is_live_llm_benchmark"] else ""
+    baseline_errors = results["metrics"].get("baseline_error_count", 0)
     lines = [
         f"> **{results['mode_banner']}**",
         f"> {results['disclaimer']}",
         "",
         f"- **Ground truth:** `{results['ground_truth_path']}` "
         f"(samples: `{results['sample_count']}`, synthetic_example: `{results['is_synthetic_example']}`)",
-        f"- **TTS mode:** `{results['tts_mode']}` | **is_live_llm_benchmark:** `{str(results['is_live_llm_benchmark']).lower()}`",
+        f"- **TTS mode:** `{results['tts_mode']}` | **is_live_llm_benchmark:** `{str(results['is_live_llm_benchmark']).lower()}`"
+        + (f" | **baseline_errors:** `{baseline_errors}`" if baseline_errors else ""),
         "",
         "## Accuracy & Omission Catch-Rate",
         "",
@@ -931,9 +938,9 @@ def render_markdown_report(results: dict[str, Any]) -> str:
         f"(flags: {fin['handwritten_subset']['override_flags_matched']}/{fin['handwritten_subset']['override_flags_total']}) |",
         f"| Omission catch-rate — Kavach deterministic | {_fmt_pct(om['kavach_deterministic']['catch_rate_pct'])} | "
         f"{om['kavach_deterministic']['caught']}/{om['kavach_deterministic']['total']} |",
-        f"| Omission catch-rate — Baseline plain LLM | {_fmt_pct(om['baseline_plain_llm']['catch_rate_pct'])} | "
+        f"| Omission catch-rate — Baseline plain LLM{baseline_tag} | {_fmt_pct(om['baseline_plain_llm']['catch_rate_pct'])} | "
         f"{om['baseline_plain_llm']['caught']}/{om['baseline_plain_llm']['total']} |",
-        f"| Trap detection — Kavach vs Baseline | "
+        f"| Trap detection — Kavach vs Baseline{baseline_tag} | "
         f"{_fmt_pct(traps['kavach_deterministic']['catch_rate_pct'])} vs {_fmt_pct(traps['baseline_plain_llm']['catch_rate_pct'])} | "
         f"{traps['kavach_deterministic']['caught']}/{traps['kavach_deterministic']['total']} vs "
         f"{traps['baseline_plain_llm']['caught']}/{traps['baseline_plain_llm']['total']} |",
@@ -949,7 +956,8 @@ def render_markdown_report(results: dict[str, Any]) -> str:
             f"| {stage} | {_fmt_ms(row['p50_ms'])} | {_fmt_ms(row['p95_ms'])} | {row['n']} |"
         )
     lines.append(
-        f"| baseline (plain prompt) | {_fmt_ms(base_lat['p50_ms'])} | {_fmt_ms(base_lat['p95_ms'])} | {base_lat['n']} |"
+        f"| baseline (plain prompt{', mock' if not results['is_live_llm_benchmark'] else ''}) | "
+        f"{_fmt_ms(base_lat['p50_ms'])} | {_fmt_ms(base_lat['p95_ms'])} | {base_lat['n']} |"
     )
 
     lines.extend(

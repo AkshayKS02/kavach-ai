@@ -63,6 +63,7 @@ def test_mock_run_schema_honest_labeling_and_zero_network(
 
     captured = capsys.readouterr()
     assert mod.MOCK_BANNER in captured.out
+    assert "Baseline plain LLM (mock)" in captured.out
     assert "MODE: LIVE LLM BENCHMARK" not in captured.out
 
     payload = json.loads(out_file.read_text(encoding="utf-8"))
@@ -79,7 +80,9 @@ def test_mock_run_schema_honest_labeling_and_zero_network(
         "trap_detection",
         "latency_ms",
         "baseline_latency_ms",
+        "baseline_error_count",
     }
+    assert metrics["baseline_error_count"] == 0
     assert metrics["financial_accuracy"]["overall"]["accuracy_pct"] == 100.0
     assert metrics["financial_accuracy"]["handwritten_subset"]["total"] == 1
     assert metrics["financial_accuracy"]["handwritten_subset"]["matched"] == 1
@@ -187,3 +190,27 @@ def test_load_sample_images_blocks_path_traversal(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="escapes dataset directory"):
         mod.load_sample_images(sample, dataset_dir=dataset_dir, allow_synthetic=False)
+
+
+def test_duplicate_expected_ids_are_deduplicated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _block_live_http(monkeypatch)
+    mod = _load_run_eval()
+    raw = json.loads(_EXAMPLE_GT.read_text(encoding="utf-8"))
+    raw["samples"] = [raw["samples"][1]]
+    raw["samples"][0]["expected_omissions"] = [
+        "quote-unspecified-gst",
+        "quote-unspecified-gst",
+        "quote-missing-damaged-return-window",
+    ]
+    raw["samples"][0]["expected_trap_ids"] = [
+        "quote-payment-over-45-review",
+        "quote-payment-over-45-review",
+    ]
+    gt_path = tmp_path / "gt_dups.json"
+    gt_path.write_text(json.dumps(raw), encoding="utf-8")
+
+    results, _ = mod.run_evaluation(ground_truth_path=gt_path, force_mock=True)
+    assert results["metrics"]["omission_catch_rate"]["kavach_deterministic"]["total"] == 2
+    assert results["metrics"]["omission_catch_rate"]["kavach_deterministic"]["catch_rate_pct"] == 100.0
+    assert results["metrics"]["trap_detection"]["kavach_deterministic"]["total"] == 1
+    assert results["metrics"]["trap_detection"]["kavach_deterministic"]["catch_rate_pct"] == 100.0

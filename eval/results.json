@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "generated_at": "2026-12-26T18:07:33.242024Z",
+  "generated_at": "2026-12-27T07:30:41.048691Z",
   "mode": "mock",
   "is_live_llm_benchmark": false,
   "mode_banner": "MODE: MOCK — NOT LIVE LLM BENCHMARK",
@@ -57,48 +57,49 @@
     },
     "latency_ms": {
       "legibility": {
-        "p50_ms": 61.556,
-        "p95_ms": 91.089,
-        "min_ms": 28.742,
-        "max_ms": 94.37,
+        "p50_ms": 133.335,
+        "p95_ms": 211.723,
+        "min_ms": 46.237,
+        "max_ms": 220.433,
         "n": 2
       },
       "extractor": {
-        "p50_ms": 0.409,
-        "p95_ms": 0.71,
-        "min_ms": 0.074,
-        "max_ms": 0.744,
+        "p50_ms": 0.852,
+        "p95_ms": 1.533,
+        "min_ms": 0.096,
+        "max_ms": 1.609,
         "n": 2
       },
       "rules": {
-        "p50_ms": 0.384,
-        "p95_ms": 0.598,
-        "min_ms": 0.146,
-        "max_ms": 0.622,
+        "p50_ms": 0.622,
+        "p95_ms": 0.991,
+        "min_ms": 0.211,
+        "max_ms": 1.032,
         "n": 2
       },
       "tts": {
-        "p50_ms": 0.083,
-        "p95_ms": 0.099,
-        "min_ms": 0.065,
-        "max_ms": 0.101,
+        "p50_ms": 0.183,
+        "p95_ms": 0.267,
+        "min_ms": 0.091,
+        "max_ms": 0.276,
         "n": 2
       },
       "total": {
-        "p50_ms": 62.432,
-        "p95_ms": 92.496,
-        "min_ms": 29.027,
-        "max_ms": 95.837,
+        "p50_ms": 134.993,
+        "p95_ms": 214.514,
+        "min_ms": 46.635,
+        "max_ms": 223.35,
         "n": 2
       }
     },
     "baseline_latency_ms": {
-      "p50_ms": 0.002,
-      "p95_ms": 0.002,
+      "p50_ms": 0.003,
+      "p95_ms": 0.004,
       "min_ms": 0.002,
-      "max_ms": 0.002,
+      "max_ms": 0.004,
       "n": 2
-    }
+    },
+    "baseline_error_count": 0
   },
   "samples": [
     {
@@ -255,12 +256,12 @@
         "human_review_match": true
       },
       "latency_ms": {
-        "legibility": 94.37,
-        "extractor": 0.744,
-        "rules": 0.622,
-        "tts": 0.101,
-        "total": 95.837,
-        "baseline": 0.002
+        "legibility": 220.433,
+        "extractor": 1.609,
+        "rules": 1.032,
+        "tts": 0.276,
+        "total": 223.35,
+        "baseline": 0.004
       }
     },
     {
@@ -389,11 +390,11 @@
         "human_review_match": true
       },
       "latency_ms": {
-        "legibility": 28.742,
-        "extractor": 0.074,
-        "rules": 0.146,
-        "tts": 0.065,
-        "total": 29.027,
+        "legibility": 46.237,
+        "extractor": 0.096,
+        "rules": 0.211,
+        "tts": 0.091,
+        "total": 46.635,
         "baseline": 0.002
       }
     }
