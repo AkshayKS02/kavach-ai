@@ -669,3 +669,466 @@ def test_supabase_store_signs_keys_and_scopes_device() -> None:
     assert store.get_scan("not-a-uuid", "dev-owner") is None
     assert len(store.list_scans("dev-owner")) == 1
     assert store.list_scans("dev-other") == []
+
+
+def test_security_headers_and_no_store_on_api_routes(tmp_path: Path) -> None:
+    with _build_test_client(tmp_path) as client:
+        health_res = client.get("/health")
+        assert health_res.status_code == 200
+        assert health_res.headers["x-content-type-options"] == "nosniff"
+        assert health_res.headers["x-frame-options"] == "DENY"
+        assert health_res.headers["referrer-policy"] == "no-referrer"
+
+        api_res = client.get("/api/scans", params={"device_id": "device-sec-check"})
+        assert api_res.status_code == 200
+        assert api_res.headers["x-content-type-options"] == "nosniff"
+        assert api_res.headers["x-frame-options"] == "DENY"
+        assert api_res.headers["referrer-policy"] == "no-referrer"
+        assert api_res.headers["cache-control"] == "no-store"
+
+
+def test_scan_rejects_corrupted_empty_and_too_many_pages(tmp_path: Path) -> None:
+    page = _make_sharp_jpeg()
+    with _build_test_client(tmp_path) as client:
+        empty_res = client.post(
+            "/api/scan",
+            data={
+                "device_id": "dev-edge",
+                "doc_type": "shop_lease",
+                "business_profile": "udyam_micro",
+                "language": "en",
+            },
+            files=[("files[]", ("empty.jpg", b"", "image/jpeg"))],
+        )
+        assert empty_res.status_code == 400
+
+        bad_img_res = client.post(
+            "/api/scan",
+            data={
+                "device_id": "dev-edge",
+                "doc_type": "shop_lease",
+                "business_profile": "udyam_micro",
+                "language": "en",
+            },
+            files=[("files[]", ("corrupt.jpg", b"not-an-image", "image/jpeg"))],
+        )
+        assert bad_img_res.status_code == 400
+
+        bad_dev_res = client.post(
+            "/api/scan",
+            data={
+                "device_id": "../bad-id",
+                "doc_type": "shop_lease",
+                "business_profile": "udyam_micro",
+                "language": "en",
+            },
+            files=[("files[]", ("page1.jpg", page, "image/jpeg"))],
+        )
+        assert bad_dev_res.status_code == 400
+
+        too_many_res = client.post(
+            "/api/scan",
+            data={
+                "device_id": "dev-edge",
+                "doc_type": "shop_lease",
+                "business_profile": "udyam_micro",
+                "language": "en",
+            },
+            files=[("files[]", (f"page{i}.jpg", page, "image/jpeg")) for i in range(11)],
+        )
+        assert too_many_res.status_code == 400
+
+
+def test_scan_extraction_error_returns_502_and_persists_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.extractor import ExtractionError
+    import app.main as main_mod
+
+    def _boom(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise ExtractionError("Document extraction failed")
+
+    monkeypatch.setattr(main_mod, "extract_document", _boom)
+    page = _make_sharp_jpeg()
+    with _build_test_client(tmp_path) as client:
+        res = client.post(
+            "/api/scan",
+            data={
+                "device_id": "dev-502",
+                "doc_type": "shop_lease",
+                "business_profile": "udyam_micro",
+                "language": "en",
+            },
+            files=[("files[]", ("page1.jpg", page, "image/jpeg"))],
+        )
+        assert res.status_code == 502
+        assert res.json()["detail"] == "Document extraction failed"
+        assert client.get("/api/scans", params={"device_id": "dev-502"}).json() == []
+
+
+def test_legibility_rejects_excessive_pixel_dimensions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import app.legibility as leg_mod
+
+    monkeypatch.setattr(leg_mod, "MAX_IMAGE_PIXELS", 10_000)
+    oversized_dims = _make_sharp_jpeg(width=200, height=200)  # 40,000 px > 10,000 px
+    with _build_test_client(tmp_path) as client:
+        res = client.post(
+            "/api/legibility",
+            files={"file": ("bomb.jpg", oversized_dims, "image/jpeg")},
+            data={"page_number": "1"},
+        )
+    assert res.status_code == 400
+    assert "pixel count" in res.json()["detail"].lower()
+
+
+def test_supabase_store_cleans_up_uploaded_blobs_on_db_insert_failure() -> None:
+    from datetime import datetime, timezone
+    import uuid
+
+    from app.db import PreparedBlob, StorageError, SupabaseScanStore
+    from app.schemas import CostBreakdown
+
+    removed: dict[str, list[str]] = {}
+
+    class _FakeBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def upload(self, path: str, file: bytes, file_options: dict[str, str]) -> None:
+            _ = (path, file, file_options)
+
+        def create_signed_url(self, path: str, ttl: int) -> dict[str, str]:
+            return {"signedURL": f"https://signed.local/{self.name}/{path}?ttl={ttl}"}
+
+        def remove(self, paths: list[str]) -> None:
+            removed.setdefault(self.name, []).extend(paths)
+
+    class _FakeStorage:
+        def from_(self, bucket: str) -> _FakeBucket:
+            return _FakeBucket(bucket)
+
+    class _FailingQuery:
+        def insert(self, _row: dict[str, object]) -> "_FailingQuery":
+            return self
+
+        def execute(self) -> None:
+            raise RuntimeError("simulated DB insert error")
+
+    class _FakeClient:
+        storage = _FakeStorage()
+
+        def table(self, _name: str) -> _FailingQuery:
+            return _FailingQuery()
+
+    store = object.__new__(SupabaseScanStore)
+    store._client = _FakeClient()
+    store._signed_url_ttl = 600
+
+    scan_id = str(uuid.uuid4())
+    report = ScanReport(
+        id=scan_id,
+        device_id="dev-clean",
+        title="Cleanup Test",
+        doc_type=DocType.SHOP_LEASE,
+        business_profile=BusinessProfile.UDYAM_MICRO,
+        created_at=datetime.now(timezone.utc),
+        image_urls=[],
+        audio_summary_url=None,
+        audio_summary_text_en="Summary",
+        audio_summary_text_kn="ಸಾರಾಂಶ",
+        cost_breakdown=CostBreakdown(
+            printed_monthly_cost=10000,
+            true_monthly_cost=10000,
+            currency="INR",
+            add_ons=[],
+        ),
+        findings=[],
+    )
+
+    with pytest.raises(StorageError, match="Failed to persist scan"):
+        store.save_scan(
+            report=report,
+            image_blobs=[PreparedBlob(data=b"img", content_type="image/jpeg", extension="jpg")],
+            summary_audio=PreparedBlob(data=b"wav", content_type="audio/wav", extension="wav"),
+            finding_audios={},
+        )
+
+    assert removed["scan-images"] == [f"dev-clean/{scan_id}/page-1.jpg"]
+    assert removed["kannada-audio"] == [f"dev-clean/{scan_id}/summary-kn.wav"]
+
+
+def _make_sample_report(scan_id: str, device_id: str = "dev-store") -> ScanReport:
+    from datetime import datetime, timezone
+    from app.schemas import CostBreakdown
+
+    return ScanReport(
+        id=scan_id,
+        device_id=device_id,
+        title="Store Reliability Test",
+        doc_type=DocType.SHOP_LEASE,
+        business_profile=BusinessProfile.UDYAM_MICRO,
+        created_at=datetime.now(timezone.utc),
+        image_urls=[],
+        audio_summary_url=None,
+        audio_summary_text_en="Summary",
+        audio_summary_text_kn="ಸಾರಾಂಶ",
+        cost_breakdown=CostBreakdown(
+            printed_monthly_cost=10000,
+            true_monthly_cost=10000,
+            currency="INR",
+            add_ons=[],
+        ),
+        findings=[],
+    )
+
+
+def test_local_store_cleanup_on_db_failure_and_preserves_existing_scan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sqlite3
+    import uuid
+    from app.db import PreparedBlob, StorageError
+
+    store = LocalScanStore(
+        db_path=tmp_path / "kavach.db",
+        storage_dir=tmp_path / "storage",
+    )
+
+    # 1. Save a valid scan first.
+    existing_id = str(uuid.uuid4())
+    existing_report = _make_sample_report(existing_id, device_id="dev-local")
+    store.save_scan(
+        report=existing_report,
+        image_blobs=[PreparedBlob(data=b"valid-img", content_type="image/jpeg", extension="jpg")],
+        summary_audio=PreparedBlob(data=b"valid-wav", content_type="audio/wav", extension="wav"),
+        finding_audios={},
+    )
+    img_path = tmp_path / "storage" / "scan-images" / "dev-local" / existing_id / "page-1.jpg"
+    aud_path = tmp_path / "storage" / "kannada-audio" / "dev-local" / existing_id / "summary-kn.wav"
+    assert img_path.read_bytes() == b"valid-img"
+    assert aud_path.read_bytes() == b"valid-wav"
+
+    # 2. Duplicate scan ID must fail WITHOUT overwriting or deleting existing valid blobs.
+    dup_report = _make_sample_report(existing_id, device_id="dev-local")
+    with pytest.raises(StorageError, match="already exists"):
+        store.save_scan(
+            report=dup_report,
+            image_blobs=[PreparedBlob(data=b"bad-img", content_type="image/jpeg", extension="jpg")],
+            summary_audio=PreparedBlob(data=b"bad-wav", content_type="audio/wav", extension="wav"),
+            finding_audios={},
+        )
+    assert img_path.read_bytes() == b"valid-img"
+    assert aud_path.read_bytes() == b"valid-wav"
+
+    # 3. DB insert failure on a NEW scan must clean up newly written files.
+    new_id = str(uuid.uuid4())
+    new_report = _make_sample_report(new_id, device_id="dev-local")
+    real_connect = store._connect
+
+    class _FailingConn:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self._conn = conn
+
+        def execute(self, sql: str, params=()):  # noqa: ANN001
+            if sql.strip().lower().startswith("insert into scans"):
+                raise sqlite3.OperationalError("simulated local DB insert error")
+            return self._conn.execute(sql, params)
+
+        def commit(self) -> None:
+            self._conn.commit()
+
+        def close(self) -> None:
+            self._conn.close()
+
+    monkeypatch.setattr(store, "_connect", lambda: _FailingConn(real_connect()))
+    with pytest.raises(StorageError, match="Failed to persist scan"):
+        store.save_scan(
+            report=new_report,
+            image_blobs=[PreparedBlob(data=b"new-img", content_type="image/jpeg", extension="jpg")],
+            summary_audio=PreparedBlob(data=b"new-wav", content_type="audio/wav", extension="wav"),
+            finding_audios={},
+        )
+    assert not (tmp_path / "storage" / "scan-images" / "dev-local" / new_id / "page-1.jpg").exists()
+    assert not (tmp_path / "storage" / "kannada-audio" / "dev-local" / new_id / "summary-kn.wav").exists()
+    # Original scan blobs remain intact.
+    assert img_path.read_bytes() == b"valid-img"
+    assert aud_path.read_bytes() == b"valid-wav"
+
+
+def test_supabase_store_duplicate_id_does_not_overwrite_or_delete_existing_blobs() -> None:
+    import uuid
+    from app.db import PreparedBlob, StorageError, SupabaseScanStore
+
+    blobs: dict[tuple[str, str], bytes] = {}
+    removed: list[tuple[str, str]] = []
+    seen_upsert_flags: list[str] = []
+
+    class _FakeBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def upload(self, path: str, file: bytes, file_options: dict[str, str]) -> None:
+            seen_upsert_flags.append(file_options.get("upsert", ""))
+            if file_options.get("upsert") != "false":
+                raise AssertionError("upload must disable upsert to protect existing blobs")
+            key = (self.name, path)
+            if key in blobs:
+                raise RuntimeError("The resource already exists")
+            blobs[key] = file
+
+        def create_signed_url(self, path: str, ttl: int) -> dict[str, str]:
+            return {"signedURL": f"https://signed.local/{self.name}/{path}?ttl={ttl}"}
+
+        def remove(self, paths: list[str]) -> None:
+            for p in paths:
+                removed.append((self.name, p))
+                blobs.pop((self.name, p), None)
+
+    class _FakeStorage:
+        def from_(self, bucket: str) -> _FakeBucket:
+            return _FakeBucket(bucket)
+
+    class _FakeQuery:
+        def insert(self, _row: dict[str, object]) -> "_FakeQuery":
+            return self
+
+        def execute(self) -> None:
+            return None
+
+    class _FakeClient:
+        storage = _FakeStorage()
+
+        def table(self, _name: str) -> _FakeQuery:
+            return _FakeQuery()
+
+    store = object.__new__(SupabaseScanStore)
+    store._client = _FakeClient()
+    store._signed_url_ttl = 600
+
+    scan_id = str(uuid.uuid4())
+    report = _make_sample_report(scan_id, device_id="dev-dup")
+    store.save_scan(
+        report=report,
+        image_blobs=[PreparedBlob(data=b"orig-img", content_type="image/jpeg", extension="jpg")],
+        summary_audio=PreparedBlob(data=b"orig-wav", content_type="audio/wav", extension="wav"),
+        finding_audios={},
+    )
+
+    with pytest.raises(StorageError, match="Failed to persist scan"):
+        store.save_scan(
+            report=report,
+            image_blobs=[PreparedBlob(data=b"new-img", content_type="image/jpeg", extension="jpg")],
+            summary_audio=PreparedBlob(data=b"new-wav", content_type="audio/wav", extension="wav"),
+            finding_audios={},
+        )
+
+    assert all(flag == "false" for flag in seen_upsert_flags)
+    assert removed == []
+    assert blobs[("scan-images", f"dev-dup/{scan_id}/page-1.jpg")] == b"orig-img"
+    assert blobs[("kannada-audio", f"dev-dup/{scan_id}/summary-kn.wav")] == b"orig-wav"
+
+
+def test_supabase_store_mid_upload_failure_and_cleanup_error_preservation() -> None:
+    import uuid
+    from app.db import PreparedBlob, StorageError, SupabaseScanStore
+
+    removed: dict[str, list[str]] = {}
+    upload_count = 0
+
+    class _PartialFailBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def upload(self, path: str, file: bytes, file_options: dict[str, str]) -> None:
+            nonlocal upload_count
+            _ = (file, file_options)
+            upload_count += 1
+            if upload_count == 2:
+                raise RuntimeError(f"mid-upload failure on {path}")
+
+        def create_signed_url(self, path: str, ttl: int) -> dict[str, str]:
+            return {"signedURL": f"https://signed.local/{self.name}/{path}?ttl={ttl}"}
+
+        def remove(self, paths: list[str]) -> None:
+            removed.setdefault(self.name, []).extend(paths)
+
+    class _PartialStorage:
+        def from_(self, bucket: str) -> _PartialFailBucket:
+            return _PartialFailBucket(bucket)
+
+    class _NoopQuery:
+        def insert(self, _row: dict[str, object]) -> "_NoopQuery":
+            return self
+
+        def execute(self) -> None:
+            raise AssertionError("DB insert should not run after mid-upload failure")
+
+    class _PartialClient:
+        storage = _PartialStorage()
+
+        def table(self, _name: str) -> _NoopQuery:
+            return _NoopQuery()
+
+    store = object.__new__(SupabaseScanStore)
+    store._client = _PartialClient()
+    store._signed_url_ttl = 600
+
+    scan_id = str(uuid.uuid4())
+    report = _make_sample_report(scan_id, device_id="dev-mid")
+    with pytest.raises(StorageError, match="Failed to persist scan") as exc_info:
+        store.save_scan(
+            report=report,
+            image_blobs=[
+                PreparedBlob(data=b"p1", content_type="image/jpeg", extension="jpg"),
+                PreparedBlob(data=b"p2", content_type="image/jpeg", extension="jpg"),
+            ],
+            summary_audio=None,
+            finding_audios={},
+        )
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+    # Only page-1 (which succeeded) is removed; page-2 (which failed) is NOT.
+    assert removed == {"scan-images": [f"dev-mid/{scan_id}/page-1.jpg"]}
+
+    # Now verify original DB exception is preserved even when cleanup remove() itself throws.
+    class _AlwaysUploadBucket:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def upload(self, path: str, file: bytes, file_options: dict[str, str]) -> None:
+            _ = (path, file, file_options)
+
+        def create_signed_url(self, path: str, ttl: int) -> dict[str, str]:
+            return {"signedURL": f"https://signed.local/{self.name}/{path}?ttl={ttl}"}
+
+        def remove(self, paths: list[str]) -> None:
+            _ = paths
+            raise OSError("cleanup storage outage")
+
+    class _CleanupFailClient:
+        storage = type("_S", (), {"from_": lambda _self, name: _AlwaysUploadBucket(name)})()
+
+        def table(self, _name: str):  # noqa: ANN201
+            class _DbFail:
+                def insert(self, _row):  # noqa: ANN001, ANN202
+                    return self
+
+                def execute(self):  # noqa: ANN202
+                    raise ValueError("original db failure")
+
+            return _DbFail()
+
+    store._client = _CleanupFailClient()
+    with pytest.raises(StorageError, match="Failed to persist scan") as exc_info2:
+        store.save_scan(
+            report=_make_sample_report(str(uuid.uuid4()), device_id="dev-mid"),
+            image_blobs=[PreparedBlob(data=b"p1", content_type="image/jpeg", extension="jpg")],
+            summary_audio=None,
+            finding_audios={},
+        )
+    assert isinstance(exc_info2.value.__cause__, ValueError)
+    assert "original db failure" in str(exc_info2.value.__cause__)

@@ -482,6 +482,49 @@ def evaluate_lease(
                 needs_human_review=True,
             )
         )
+    elif extraction.gst_treatment == GstTreatment.EXCLUSIVE and extraction.gst_rate is None:
+        page, quote, bbox, hw = _span_fields(extraction, "gst", "rent")
+        assumed_fmt = format_inr(cashflow.gst_amount_monthly)
+        findings.append(
+            Finding(
+                id="lease-exclusive-gst-rate-assumed",
+                category=FindingCategory.MISSING_CLAUSE,
+                is_omission=True,
+                title_en="GST Extra — Rate Not Stated",
+                title_kn="GST ಪ್ರತ್ಯೇಕ — ದರ ತಿಳಿಸಿಲ್ಲ",
+                summary_en=(
+                    f"Assumed 18% GST (+₹{assumed_fmt}/mo) because the exact GST % is omitted."
+                ),
+                summary_kn=(
+                    f"ನಿಖರ GST ದರ ತಿಳಿಸದ ಕಾರಣ 18% GST (+₹{assumed_fmt}/ತಿಂ) ಅಂದಾಜು ಸೇರಿಸಲಾಗಿದೆ."
+                ),
+                explanation_en=(
+                    "The lease marks GST as extra without stating the percentage. Kavach included "
+                    f"an assumed standard 18% commercial GST (+₹{assumed_fmt}/mo) in your true "
+                    "monthly cost. Confirm the landlord's GST registration, SAC code, and exact "
+                    "GST rate in writing before signing."
+                ),
+                explanation_kn=(
+                    "ಒಪ್ಪಂದದಲ್ಲಿ GST ಪ್ರತ್ಯೇಕ ಎಂದು ಹೇಳಿದ್ದರೂ ದರ ನಮೂದಿಸಿಲ್ಲ. ಕವಚ್ ನಿಮ್ಮ ನಿಜವಾದ ಮಾಸಿಕ "
+                    f"ವೆಚ್ಚದಲ್ಲಿ 18% ಅಂದಾಜು GST (+₹{assumed_fmt}/ತಿಂ) ಸೇರಿಸಿದೆ. ಸಹಿ ಮಾಡುವ ಮೊದಲು "
+                    "ಮಾಲೀಕರ GST ನೋಂದಣಿ ಮತ್ತು ನಿಖರ ದರವನ್ನು ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ."
+                ),
+                page_number=page,
+                verbatim_quote=quote,
+                bbox=bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, since GST is listed as extra, could you confirm your GST registration "
+                    "number and the exact GST % applicable on the monthly rent?"
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, GST ಪ್ರತ್ಯೇಕ ಎಂದು ಇರುವುದರಿಂದ ನಿಮ್ಮ GST ನೋಂದಣಿ ಸಂಖ್ಯೆ ಮತ್ತು ಮಾಸಿಕ ಬಾಡಿಗೆಗೆ "
+                    "ಅನ್ವಯಿಸುವ ನಿಖರ GST % ಎಷ್ಟು ಎಂದು ಲಿಖಿತವಾಗಿ ತಿಳಿಸಬಹುದೇ?"
+                ),
+                is_handwritten_override=hw,
+                needs_human_review=True,
+            )
+        )
 
     if extraction.has_repair_split_terms is not True:
         page, quote, bbox, hw = _span_fields(extraction, "repairs", "maintenance")

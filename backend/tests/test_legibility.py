@@ -174,3 +174,55 @@ def test_invalid_inputs_raise_value_error(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="maximum allowed size"):
         check_legibility_bytes(b"0" * (MAX_IMAGE_BYTES + 1))
+
+
+def test_legibility_accepts_jpeg_png_and_webp() -> None:
+    import io
+    from PIL import Image
+
+    doc_rgb = cv2.cvtColor(_make_sharp_document(), cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(doc_rgb)
+
+    for fmt in ("JPEG", "PNG", "WEBP"):
+        buf = io.BytesIO()
+        pil_img.save(buf, format=fmt)
+        res = check_legibility_bytes(buf.getvalue(), page_number=1)
+        assert res.is_legible is True, f"Expected {fmt} to be accepted as legible"
+
+
+def test_legibility_rejects_bomb_unidentified_and_unsupported_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import io
+    from PIL import Image
+    import app.legibility as leg_mod
+
+    doc_rgb = cv2.cvtColor(_make_sharp_document(), cv2.COLOR_BGR2RGB)
+    pil_img = Image.fromarray(doc_rgb)
+
+    # Unsupported formats decodable by Pillow/OpenCV must be rejected BEFORE cv2.imdecode().
+    for fmt in ("BMP", "GIF"):
+        buf = io.BytesIO()
+        pil_img.save(buf, format=fmt)
+        with pytest.raises(ValueError, match="only JPEG, PNG, and WEBP"):
+            check_legibility_bytes(buf.getvalue(), page_number=1)
+
+    # Actual UnidentifiedImageError rejected before OpenCV.
+    with pytest.raises(ValueError, match="decode"):
+        check_legibility_bytes(b"not-a-valid-image-payload", page_number=1)
+
+    # Actual Pillow DecompressionBombError converted to controlled ValueError.
+    def _raise_bomb(*args, **kwargs):  # noqa: ANN002, ANN003
+        raise Image.DecompressionBombError("simulated bomb")
+
+    monkeypatch.setattr(Image, "open", _raise_bomb)
+    with pytest.raises(ValueError, match="pixel count"):
+        check_legibility_bytes(b"fake-bytes", page_number=1)
+
+    monkeypatch.undo()
+    # Excessive header dimension guard (above MAX_IMAGE_PIXELS).
+    buf_png = io.BytesIO()
+    pil_img.save(buf_png, format="PNG")
+    monkeypatch.setattr(leg_mod, "MAX_IMAGE_PIXELS", 10_000)
+    with pytest.raises(ValueError, match="pixel count"):
+        check_legibility_bytes(buf_png.getvalue(), page_number=1)

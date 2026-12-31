@@ -907,3 +907,82 @@ def test_buyer_issued_po_with_explicit_buyer_identity() -> None:
     findings, _ = evaluate_supplier_quote(po, BusinessProfile.UDYAM_MICRO)
     pmt = next(f for f in findings if f.id == "quote-payment-over-45-review")
     assert pmt.needs_human_review is True
+
+
+def test_lease_exclusive_gst_without_rate_emits_assumed_warning() -> None:
+    lease_assumed = _compliant_lease().model_copy(
+        update={"gst_treatment": GstTreatment.EXCLUSIVE, "gst_rate": None}
+    )
+    findings_assumed, cashflow = evaluate_lease(lease_assumed, BusinessProfile.UDYAM_MICRO)
+    assumed_finding = next(
+        f for f in findings_assumed if f.id == "lease-exclusive-gst-rate-assumed"
+    )
+    assert assumed_finding.category == FindingCategory.MISSING_CLAUSE
+    assert assumed_finding.is_omission is True
+    assert assumed_finding.needs_human_review is True
+    assert cashflow.gst_amount_monthly > 0
+    assert "18%" in assumed_finding.explanation_en
+
+    lease_explicit = _compliant_lease().model_copy(
+        update={"gst_treatment": GstTreatment.EXCLUSIVE, "gst_rate": 0.18}
+    )
+    findings_explicit, _ = evaluate_lease(lease_explicit, BusinessProfile.UDYAM_MICRO)
+    assert not any(f.id == "lease-exclusive-gst-rate-assumed" for f in findings_explicit)
+
+
+def test_lease_and_quote_zero_and_large_amounts_do_not_double_count() -> None:
+    zero_lease = LeaseExtraction(
+        base_monthly_rent=0,
+        cam_monthly=0,
+        security_deposit=0,
+        gst_treatment=GstTreatment.EXEMPT,
+    )
+    zero_res = calculate_lease_cashflow(zero_lease)
+    assert zero_res.breakdown.printed_monthly_cost == 0
+    assert zero_res.breakdown.true_monthly_cost == 0
+    assert zero_res.breakdown.add_ons == []
+
+    large_quote = SupplierQuoteExtraction(
+        quoted_amount=1_00_00_000,  # ₹1 crore
+        freight_or_packing_fee=2_50_000,
+        gst_treatment=GstTreatment.EXCLUSIVE,
+        gst_rate=0.18,
+    )
+    large_cb = calculate_quote_cost_breakdown(large_quote)
+    expected_gst = round((1_00_00_000 + 2_50_000) * 0.18, 2)
+    assert large_cb.true_monthly_cost == 1_00_00_000 + 2_50_000 + expected_gst
+    assert (
+        large_cb.printed_monthly_cost + sum(a.amount for a in large_cb.add_ons)
+        == large_cb.true_monthly_cost
+    )
+    assert format_inr(large_cb.printed_monthly_cost) == "1,00,00,000"
+
+
+@pytest.mark.parametrize(
+    ("payment_days", "has_written", "expected_finding_id"),
+    [
+        (15, False, None),
+        (16, False, "quote-payment-unwritten-over-15-days"),
+        (45, True, None),
+        (46, True, "quote-payment-over-45-days"),
+    ],
+)
+def test_msmed_payment_day_boundaries_for_qualifying_micro_manufacturer(
+    payment_days: int,
+    has_written: bool,
+    expected_finding_id: str | None,
+) -> None:
+    quote = _clean_quote(
+        payment_days=payment_days,
+        has_written_agreement=has_written,
+        user_role=CounterpartyRole.BUYER,
+        supplier_udyam_registered=True,
+        supplier_enterprise_tier=EnterpriseTier.MICRO,
+        supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+    )
+    findings, _ = evaluate_supplier_quote(quote, BusinessProfile.TRADER_UNREGISTERED)
+    payment_ids = [f.id for f in findings if f.id.startswith("quote-payment-")]
+    if expected_finding_id is None:
+        assert payment_ids == []
+    else:
+        assert payment_ids == [expected_finding_id]

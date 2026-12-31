@@ -6,16 +6,20 @@ Zero external network or AI API calls.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import io
 from pathlib import Path
 from typing import Optional
 
 import cv2
 import numpy as np
+from PIL import Image, UnidentifiedImageError
 
 from app.schemas import LegibilityResponse, ProblemQuadrant
 
 
 MAX_IMAGE_BYTES = 25 * 1024 * 1024  # 25 MiB raw upload ceiling (compressed to <= 5 MB before Supabase Storage)
+MAX_IMAGE_PIXELS = 40_000_000  # 40 MP decompression-bomb guard before full decode
+_ALLOWED_IMAGE_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
 
 
 @dataclass(frozen=True)
@@ -217,6 +221,28 @@ def check_legibility_bytes(
         raise ValueError(
             f"image payload exceeds maximum allowed size ({MAX_IMAGE_BYTES} bytes)"
         )
+    # Validate format and header dimensions before OpenCV decodes to guard against
+    # decompression bombs and unsupported formats.
+    try:
+        with Image.open(io.BytesIO(data)) as header_img:
+            img_format = (header_img.format or "").upper()
+            width, height = header_img.size
+    except Image.DecompressionBombError as exc:
+        raise ValueError("image dimensions exceed maximum allowed pixel count") from exc
+    except UnidentifiedImageError as exc:
+        raise ValueError(
+            "could not decode unsupported or invalid image format; "
+            "only JPEG, PNG, and WEBP are accepted"
+        ) from exc
+
+    if img_format not in _ALLOWED_IMAGE_FORMATS:
+        raise ValueError(
+            "could not decode unsupported or invalid image format; "
+            "only JPEG, PNG, and WEBP are accepted"
+        )
+    if width <= 0 or height <= 0 or (width * height) > MAX_IMAGE_PIXELS:
+        raise ValueError("image dimensions exceed maximum allowed pixel count")
+
     buffer = np.frombuffer(data, dtype=np.uint8)
     decoded = cv2.imdecode(buffer, cv2.IMREAD_UNCHANGED)
     if decoded is None:

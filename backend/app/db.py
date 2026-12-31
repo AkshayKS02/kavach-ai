@@ -295,13 +295,25 @@ class LocalScanStore:
         path = f"/api/media/{bucket}/{key}?device_id={encoded_device}"
         return f"{prefix}{path}" if prefix else path
 
-    def _write_blob(self, bucket: str, key: str, blob: PreparedBlob) -> None:
+    def _write_blob(self, bucket: str, key: str, blob: PreparedBlob) -> Path:
         bucket_root = (self.storage_dir / bucket).resolve()
         target = (bucket_root / key).resolve()
         if not target.is_relative_to(bucket_root):
             raise StorageError("Invalid storage object path")
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(blob.data)
+        try:
+            # Exclusive creation guarantees we never overwrite an existing valid scan blob.
+            with open(target, "xb") as fh:
+                fh.write(blob.data)
+        except FileExistsError as exc:
+            raise StorageError("Scan storage object already exists") from exc
+        except Exception:
+            try:
+                target.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return target
 
     def resolve_media_path(
         self,
@@ -340,69 +352,94 @@ class LocalScanStore:
             report, image_blobs, summary_audio, finding_audios
         )
 
-        image_keys: list[str] = []
-        for key, blob in image_entries:
-            self._write_blob(IMAGE_BUCKET, key, blob)
-            image_keys.append(key)
-
-        summary_key: Optional[str] = None
-        if summary_entry is not None:
-            summary_key, blob = summary_entry
-            self._write_blob(AUDIO_BUCKET, summary_key, blob)
-
-        stored_findings: list[Finding] = []
-        resolved_findings: list[Finding] = []
-        for finding in report.findings:
-            if finding.id in finding_entries:
-                f_key, f_blob = finding_entries[finding.id]
-                self._write_blob(AUDIO_BUCKET, f_key, f_blob)
-                stored_findings.append(finding.model_copy(update={"audio_url": f_key}))
-                resolved_findings.append(
-                    finding.model_copy(
-                        update={
-                            "audio_url": self._media_url(
-                                AUDIO_BUCKET, f_key, report.device_id, base_url
-                            )
-                        }
-                    )
-                )
-            else:
-                stored_findings.append(finding.model_copy(update={"audio_url": None}))
-                resolved_findings.append(finding.model_copy(update={"audio_url": None}))
-
-        summary = ScanSummary.from_report(report)
-        created_iso = _utc_iso(report.created_at)
-
+        # Fail fast on duplicate scan IDs before writing any blobs to disk.
         with self._lock, closing(self._connect()) as conn:
-            conn.execute(
-                """
-                insert into scans (
-                    id, device_id, title, doc_type, business_profile, created_at,
-                    image_urls, audio_summary_url, audio_summary_text_en,
-                    audio_summary_text_kn, cost_breakdown, findings,
-                    walk_away_count, missing_count, true_monthly_cost, status_badge
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    report.id,
-                    report.device_id,
-                    report.title,
-                    report.doc_type.value,
-                    report.business_profile.value,
-                    created_iso,
-                    json.dumps(image_keys),
-                    summary_key,
-                    report.audio_summary_text_en,
-                    report.audio_summary_text_kn,
-                    report.cost_breakdown.model_dump_json(),
-                    json.dumps([f.model_dump(mode="json") for f in stored_findings]),
-                    summary.walk_away_count,
-                    summary.missing_count,
-                    summary.true_monthly_cost,
-                    summary.status_badge.value,
-                ),
-            )
-            conn.commit()
+            exists = conn.execute(
+                "select 1 from scans where id = ? limit 1",
+                (report.id,),
+            ).fetchone()
+        if exists is not None:
+            raise StorageError("Scan ID already exists")
+
+        written_paths: list[Path] = []
+        image_keys: list[str] = []
+        try:
+            for key, blob in image_entries:
+                written_paths.append(self._write_blob(IMAGE_BUCKET, key, blob))
+                image_keys.append(key)
+
+            summary_key: Optional[str] = None
+            if summary_entry is not None:
+                summary_key, blob = summary_entry
+                written_paths.append(self._write_blob(AUDIO_BUCKET, summary_key, blob))
+
+            stored_findings: list[Finding] = []
+            resolved_findings: list[Finding] = []
+            for finding in report.findings:
+                if finding.id in finding_entries:
+                    f_key, f_blob = finding_entries[finding.id]
+                    written_paths.append(self._write_blob(AUDIO_BUCKET, f_key, f_blob))
+                    stored_findings.append(finding.model_copy(update={"audio_url": f_key}))
+                    resolved_findings.append(
+                        finding.model_copy(
+                            update={
+                                "audio_url": self._media_url(
+                                    AUDIO_BUCKET, f_key, report.device_id, base_url
+                                )
+                            }
+                        )
+                    )
+                else:
+                    stored_findings.append(finding.model_copy(update={"audio_url": None}))
+                    resolved_findings.append(finding.model_copy(update={"audio_url": None}))
+
+            summary = ScanSummary.from_report(report)
+            created_iso = _utc_iso(report.created_at)
+
+            with self._lock, closing(self._connect()) as conn:
+                conn.execute(
+                    """
+                    insert into scans (
+                        id, device_id, title, doc_type, business_profile, created_at,
+                        image_urls, audio_summary_url, audio_summary_text_en,
+                        audio_summary_text_kn, cost_breakdown, findings,
+                        walk_away_count, missing_count, true_monthly_cost, status_badge
+                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        report.id,
+                        report.device_id,
+                        report.title,
+                        report.doc_type.value,
+                        report.business_profile.value,
+                        created_iso,
+                        json.dumps(image_keys),
+                        summary_key,
+                        report.audio_summary_text_en,
+                        report.audio_summary_text_kn,
+                        report.cost_breakdown.model_dump_json(),
+                        json.dumps([f.model_dump(mode="json") for f in stored_findings]),
+                        summary.walk_away_count,
+                        summary.missing_count,
+                        summary.true_monthly_cost,
+                        summary.status_badge.value,
+                    ),
+                )
+                conn.commit()
+        except Exception as exc:
+            for path in written_paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as cleanup_exc:
+                    logger.warning(
+                        "Failed to clean up local blob for scan %s: %s",
+                        report.id,
+                        type(cleanup_exc).__name__,
+                    )
+            if isinstance(exc, StorageError):
+                raise
+            logger.error("Local save_scan failed for scan %s: %s", report.id, type(exc).__name__)
+            raise StorageError("Failed to persist scan") from exc
 
         return report.model_copy(
             update={
@@ -521,14 +558,35 @@ class SupabaseScanStore:
         self._signed_url_ttl = settings.storage_signed_url_ttl_seconds
 
     def _upload_blob(self, bucket: str, key: str, blob: PreparedBlob) -> None:
+        # Never overwrite an existing object on duplicate key collision.
         self._client.storage.from_(bucket).upload(
             path=key,
             file=blob.data,
             file_options={
                 "content-type": blob.content_type,
-                "upsert": "true",
+                "upsert": "false",
             },
         )
+
+    def _remove_blobs_quietly(
+        self,
+        uploaded_by_bucket: dict[str, list[str]],
+        scan_id: str = "",
+    ) -> None:
+        """Best-effort cleanup for orphaned Storage objects created during a failed save_scan."""
+        for bucket, keys in uploaded_by_bucket.items():
+            if not keys:
+                continue
+            try:
+                self._client.storage.from_(bucket).remove(keys)
+            except Exception as cleanup_exc:  # noqa: BLE001 — preserve original save error
+                logger.warning(
+                    "Failed to clean up %d orphaned object(s) in bucket %s for scan %s: %s",
+                    len(keys),
+                    bucket,
+                    scan_id or "unknown",
+                    type(cleanup_exc).__name__,
+                )
 
     def _signed_url(self, bucket: str, key: str) -> Optional[str]:
         try:
@@ -558,9 +616,14 @@ class SupabaseScanStore:
 
         image_keys: list[str] = []
         image_urls: list[str] = []
+        uploaded_by_bucket: dict[str, list[str]] = {
+            IMAGE_BUCKET: [],
+            AUDIO_BUCKET: [],
+        }
         try:
             for key, blob in image_entries:
                 self._upload_blob(IMAGE_BUCKET, key, blob)
+                uploaded_by_bucket[IMAGE_BUCKET].append(key)
                 image_keys.append(key)
                 signed = self._signed_url(IMAGE_BUCKET, key)
                 if signed:
@@ -571,6 +634,7 @@ class SupabaseScanStore:
             if summary_entry is not None:
                 summary_key, blob = summary_entry
                 self._upload_blob(AUDIO_BUCKET, summary_key, blob)
+                uploaded_by_bucket[AUDIO_BUCKET].append(summary_key)
                 summary_url = self._signed_url(AUDIO_BUCKET, summary_key)
 
             stored_findings: list[Finding] = []
@@ -579,6 +643,7 @@ class SupabaseScanStore:
                 if finding.id in finding_entries:
                     f_key, f_blob = finding_entries[finding.id]
                     self._upload_blob(AUDIO_BUCKET, f_key, f_blob)
+                    uploaded_by_bucket[AUDIO_BUCKET].append(f_key)
                     stored_findings.append(finding.model_copy(update={"audio_url": f_key}))
                     resolved_findings.append(
                         finding.model_copy(
@@ -610,7 +675,8 @@ class SupabaseScanStore:
             }
             self._client.table("scans").insert(row).execute()
         except Exception as exc:  # noqa: BLE001 — never leak credentials or SDK internals
-            logger.error("Supabase save_scan failed: %s", type(exc).__name__)
+            self._remove_blobs_quietly(uploaded_by_bucket, scan_id=report.id)
+            logger.error("Supabase save_scan failed for scan %s: %s", report.id, type(exc).__name__)
             raise StorageError("Failed to persist scan") from exc
 
         return report.model_copy(

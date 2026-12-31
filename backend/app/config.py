@@ -66,6 +66,7 @@ class Settings:
     mock_ai: bool = False
     gemini_api_key: Optional[str] = None
     gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_timeout_ms: int = 60_000
     sarvam_api_key: Optional[str] = None
     sarvam_tts_model: str = "bulbul:v4-flash"
     sarvam_tts_speaker: str = "chaitra_kn_conversation"
@@ -115,6 +116,10 @@ def load_settings() -> Settings:
         mock_ai=parse_bool_env(os.getenv("MOCK_AI"), default=False),
         gemini_api_key=_clean_env("GEMINI_API_KEY"),
         gemini_model=_clean_env("GEMINI_MODEL") or "gemini-3.5-flash-lite",
+        gemini_timeout_ms=_parse_positive_int(
+            os.getenv("GEMINI_TIMEOUT_MS"),
+            default=60_000,
+        ),
         sarvam_api_key=_clean_env("SARVAM_API_KEY"),
         sarvam_tts_model=_clean_env("SARVAM_TTS_MODEL") or "bulbul:v4-flash",
         sarvam_tts_speaker=_clean_env("SARVAM_TTS_SPEAKER") or "chaitra_kn_conversation",

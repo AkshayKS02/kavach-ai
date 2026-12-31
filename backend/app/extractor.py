@@ -419,7 +419,11 @@ def extract_document(
         contents.append(types.Part.from_bytes(data=img.data, mime_type=img.content_type))
 
     try:
-        client = genai.Client(api_key=settings.gemini_api_key)
+        # `HttpOptions.timeout` is in milliseconds; keep coordinated with mobile DEFAULT_SCAN_TIMEOUT_MS (90_000 ms).
+        client = genai.Client(
+            api_key=settings.gemini_api_key,
+            http_options=types.HttpOptions(timeout=settings.gemini_timeout_ms),
+        )
         response = client.models.generate_content(
             model=settings.gemini_model,
             contents=contents,
@@ -428,6 +432,14 @@ def extract_document(
                 response_schema=schema_cls,
                 temperature=0.0,
             ),
+        )
+        usage = getattr(response, "usage_metadata", None)
+        logger.info(
+            "Vision-LLM extraction completed: model=%s prompt_tokens=%s output_tokens=%s total_tokens=%s",
+            getattr(response, "model_version", None) or settings.gemini_model,
+            getattr(usage, "prompt_token_count", None),
+            getattr(usage, "candidates_token_count", None),
+            getattr(usage, "total_token_count", None),
         )
         raw_text = getattr(response, "text", None)
         if not raw_text:

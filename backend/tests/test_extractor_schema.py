@@ -75,3 +75,76 @@ def test_quote_prompt_clarifies_user_role_interpretation() -> None:
     assert "issuer" in lower
     assert "unknown" in lower
     assert "explicit evidence" in lower
+
+
+def test_gemini_timeout_setting_default() -> None:
+    from app.config import Settings
+
+    assert Settings().gemini_timeout_ms == 60_000
+
+
+def test_load_settings_parses_gemini_timeout_ms(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import load_settings
+
+    monkeypatch.setenv("GEMINI_TIMEOUT_MS", "45000")
+    assert load_settings().gemini_timeout_ms == 45_000
+
+    for invalid in ("", "abc", "0", "-5"):
+        monkeypatch.setenv("GEMINI_TIMEOUT_MS", invalid)
+        assert load_settings().gemini_timeout_ms == 60_000
+
+
+def test_extract_document_passes_timeout_ms_to_genai_client(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+    from types import SimpleNamespace
+    from google import genai
+    from app.config import Settings
+    from app.extractor import ImageInput, extract_document
+    from app.schemas import DocType
+
+    captured: dict[str, object] = {}
+
+    class _FakeModels:
+        def generate_content(self, **kwargs):  # noqa: ANN003, ANN202
+            captured["generate_kwargs"] = kwargs
+            return SimpleNamespace(
+                model_version="gemini-3.5-flash-lite",
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=123,
+                    candidates_token_count=45,
+                    total_token_count=168,
+                ),
+                text='{"title":"Test Lease","base_monthly_rent":20000}',
+            )
+
+    class _FakeClient:
+        def __init__(self, *, api_key=None, http_options=None):  # noqa: ANN001
+            captured["api_key"] = api_key
+            captured["http_options"] = http_options
+            self.models = _FakeModels()
+
+    monkeypatch.setattr(genai, "Client", _FakeClient)
+    secret_marker = "dummy-test-key-never-log-999"
+    settings = Settings(
+        mock_ai=False,
+        gemini_api_key=secret_marker,
+        gemini_timeout_ms=45_000,
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.extractor"):
+        result = extract_document(
+            [ImageInput(data=b"\xff\xd8\xff\xe0", content_type="image/jpeg", page_number=1)],
+            doc_type=DocType.SHOP_LEASE,
+            settings=settings,
+        )
+
+    assert result.title == "Test Lease"
+    assert captured["http_options"] is not None
+    assert captured["http_options"].timeout == 45_000
+    assert "prompt_tokens=123" in caplog.text
+    assert "output_tokens=45" in caplog.text
+    assert "total_tokens=168" in caplog.text
+    assert secret_marker not in caplog.text
