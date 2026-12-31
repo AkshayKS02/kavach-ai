@@ -24,8 +24,7 @@ import { getDocShortLabel, getStrings } from '@/constants/i18n';
 import { colors, layout, radii, spacing, tabularNums } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { useTypography } from '@/hooks/useTypography';
-import { apiClient, type UploadImageFile } from '@/services/api';
-import { getOrCreateDeviceId } from '@/services/deviceId';
+import { ApiError, apiClient, type UploadImageFile } from '@/services/api';
 import { prepareImageForUpload } from '@/services/imagePrep';
 import {
   MOCK_LEGIBILITY_BLURRY,
@@ -67,6 +66,12 @@ export default function CameraScreen() {
     language,
     businessProfile,
     deviceId,
+    deviceReady,
+    deviceAuthExpired,
+    deviceReconnecting,
+    retryDeviceAuth,
+    reconnectAsNewDevice,
+    reportAuthExpired,
     isMockMode,
     addMockScan,
     upsertScanReport,
@@ -114,6 +119,27 @@ export default function CameraScreen() {
 
   const canAnalyze = pages.length > 0 && !busy && !submitting && !isCheckingAny && !hasAnyError;
 
+  const handleConfirmReconnect = () => {
+    if (deviceReconnecting) return;
+    Alert.alert(s.deviceAuthReconnectTitle, s.deviceAuthReconnectConfirmBody, [
+      { text: s.cancel, style: 'cancel' },
+      {
+        text: s.deviceAuthReconnectConfirm,
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            const res = await reconnectAsNewDevice();
+            if (res.ok) {
+              setScanError(null);
+            } else {
+              setScanError(res.error ?? s.deviceAuthReconnectFailed);
+            }
+          })();
+        },
+      },
+    ]);
+  };
+
   const runLegibilityCheck = async (
     pageId: string,
     pageNumber: number,
@@ -131,6 +157,18 @@ export default function CameraScreen() {
     );
 
     try {
+      if (!isMockMode && deviceAuthExpired) {
+        throw new ApiError('HTTP_ERROR', s.deviceAuthExpiredBody, {
+          status: 401,
+          retryable: false,
+        });
+      }
+      if (!isMockMode && (!deviceReady || !deviceId)) {
+        const authResult = await retryDeviceAuth();
+        if (!authResult.ok) {
+          throw new Error(authResult.error ?? s.deviceAuthErrorBody);
+        }
+      }
       const result = await apiClient.checkLegibility(file, pageNumber);
       if (legibilityTokensRef.current[pageId] !== token) return;
       setPages((prev) =>
@@ -149,6 +187,9 @@ export default function CameraScreen() {
       if (legibilityTokensRef.current[pageId] !== token) return;
       const message =
         err instanceof Error && err.message ? err.message : s.legibilityCheckFailed;
+      if (err instanceof ApiError && err.status === 401) {
+        reportAuthExpired(message);
+      }
       setPages((prev) =>
         prev.map((p) =>
           p.id === pageId
@@ -374,10 +415,22 @@ export default function CameraScreen() {
     try {
       setSubmitting(true);
       setScanError(null);
-      const activeDeviceId = deviceId ?? (await getOrCreateDeviceId());
+      if (deviceAuthExpired) {
+        setScanError(s.deviceAuthExpiredBody);
+        return;
+      }
+      let effectiveDeviceId = deviceId ?? undefined;
+      if (!deviceReady || !deviceId) {
+        const authResult = await retryDeviceAuth();
+        if (!authResult.ok) {
+          setScanError(authResult.error ?? s.deviceAuthErrorBody);
+          return;
+        }
+        effectiveDeviceId = authResult.deviceId ?? undefined;
+      }
       const report = await apiClient.submitScan({
         files,
-        deviceId: activeDeviceId,
+        deviceId: effectiveDeviceId,
         docType,
         businessProfile,
         language,
@@ -387,6 +440,9 @@ export default function CameraScreen() {
     } catch (err) {
       const message =
         err instanceof Error && err.message ? err.message : s.scanFailedBody;
+      if (err instanceof ApiError && err.status === 401) {
+        reportAuthExpired(message);
+      }
       setScanError(message);
     } finally {
       submittingRef.current = false;
@@ -548,11 +604,24 @@ export default function CameraScreen() {
               <MaterialIcons name="error-outline" size={22} color={colors.error} />
               <View style={styles.bannerTextWrap}>
                 <Text style={[t('labelMd'), styles.errorBannerTitle]}>
-                  {s.scanFailedTitle}
+                  {deviceAuthExpired ? s.deviceAuthErrorTitle : s.scanFailedTitle}
                 </Text>
                 <Text style={[t('bodyMd'), styles.errorBannerText]}>
-                  {scanError}
+                  {deviceAuthExpired ? s.deviceAuthExpiredBody : scanError}
                 </Text>
+                {deviceAuthExpired ? (
+                  <Pressable
+                    onPress={handleConfirmReconnect}
+                    disabled={deviceReconnecting}
+                    accessibilityRole="button"
+                    accessibilityLabel={s.deviceAuthReconnectAction}
+                    style={styles.inlineRetryBtn}
+                  >
+                    <Text style={[t('labelMd'), styles.inlineRetryText]}>
+                      {deviceReconnecting ? s.deviceAuthReconnecting : s.deviceAuthReconnectAction}
+                    </Text>
+                  </Pressable>
+                ) : null}
               </View>
             </View>
           ) : null}
@@ -571,18 +640,34 @@ export default function CameraScreen() {
                 <MaterialIcons name="wifi-off" size={22} color={colors.error} />
                 <View style={styles.bannerTextWrap}>
                   <Text style={[t('bodyMd'), styles.errorBannerText]}>
-                    {activePage.legibilityError ?? s.legibilityCheckFailed}
+                    {deviceAuthExpired
+                      ? s.deviceAuthExpiredBody
+                      : activePage.legibilityError ?? s.legibilityCheckFailed}
                   </Text>
-                  <Pressable
-                    onPress={handleRetryLegibility}
-                    accessibilityRole="button"
-                    accessibilityLabel={s.retryCheck}
-                    style={styles.inlineRetryBtn}
-                  >
-                    <Text style={[t('labelMd'), styles.inlineRetryText]}>
-                      {s.retryCheck}
-                    </Text>
-                  </Pressable>
+                  {deviceAuthExpired ? (
+                    <Pressable
+                      onPress={handleConfirmReconnect}
+                      disabled={deviceReconnecting}
+                      accessibilityRole="button"
+                      accessibilityLabel={s.deviceAuthReconnectAction}
+                      style={styles.inlineRetryBtn}
+                    >
+                      <Text style={[t('labelMd'), styles.inlineRetryText]}>
+                        {deviceReconnecting ? s.deviceAuthReconnecting : s.deviceAuthReconnectAction}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={handleRetryLegibility}
+                      accessibilityRole="button"
+                      accessibilityLabel={s.retryCheck}
+                      style={styles.inlineRetryBtn}
+                    >
+                      <Text style={[t('labelMd'), styles.inlineRetryText]}>
+                        {s.retryCheck}
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
               </View>
             ) : activeIsBlurry ? (

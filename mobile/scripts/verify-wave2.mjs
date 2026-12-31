@@ -114,6 +114,12 @@ async function main() {
     let stateIdx = 0;
     let refIdx = 0;
     let speechCallbacks = null;
+    const secureStoreMap = new Map();
+    let secureStoreAvailable = true;
+    let failNextSecureSet = false;
+    let failNextSecureDelete = false;
+    let snapshotDelayGetMs = 0;
+    const secureStoreOptionCalls = [];
     const rnStubs = {
       'react-native': { Platform: { OS: 'ios' } },
       'expo-image-manipulator': {
@@ -121,6 +127,34 @@ async function main() {
         SaveFormat: { JPEG: 'jpeg' },
       },
       'expo-crypto': { randomUUID: () => '00000000-0000-4000-8000-000000000000' },
+      'expo-secure-store': {
+        AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+        isAvailableAsync: async () => secureStoreAvailable,
+        getItemAsync: async (key, options) => {
+          secureStoreOptionCalls.push({ op: 'get', key, options });
+          const snapshot = secureStoreMap.has(key) ? secureStoreMap.get(key) : null;
+          if (snapshotDelayGetMs > 0) {
+            await new Promise((r) => setTimeout(r, snapshotDelayGetMs));
+          }
+          return snapshot;
+        },
+        setItemAsync: async (key, value, options) => {
+          secureStoreOptionCalls.push({ op: 'set', key, options });
+          if (failNextSecureSet) {
+            failNextSecureSet = false;
+            throw new Error('SecureStore write failed');
+          }
+          secureStoreMap.set(key, value);
+        },
+        deleteItemAsync: async (key, options) => {
+          secureStoreOptionCalls.push({ op: 'delete', key, options });
+          if (failNextSecureDelete) {
+            failNextSecureDelete = false;
+            throw new Error('SecureStore delete failed');
+          }
+          secureStoreMap.delete(key);
+        },
+      },
       '@react-native-async-storage/async-storage': {
         default: { getItem: async () => null, setItem: async () => {} },
       },
@@ -297,31 +331,33 @@ async function main() {
       assert.equal(apiMod.parseUseMockEnv('1'), true);
     });
 
+    const TEST_TOKEN = 'tok_test_0123456789abcdef0123456789abcdef';
+
     // 4. API client enforces CONFIG_ERROR when live mode has blank baseUrl
     await check('live mode with empty API URL throws CONFIG_ERROR (no silent mock)', async () => {
-      const client = apiMod.createApiClient({ baseUrl: '', useMock: false });
+      const client = apiMod.createApiClient({ baseUrl: '', useMock: false, authToken: TEST_TOKEN });
       assert.equal(client.isConfigured, false);
       await assert.rejects(
-        () => client.listScans('dev-1'),
+        () => client.listScans(),
         (err) => err instanceof apiMod.ApiError && err.code === 'CONFIG_ERROR' && err.retryable === false
       );
     });
 
-    // 5. GET /api/scans and GET /api/scans/{id} MUST include ?device_id=
-    await check('GET /api/scans and GET /api/scans/{id} include ?device_id= and resolve media URLs', async () => {
+    // 5. GET /api/scans and GET /api/scans/{id} send Authorization: Bearer (no ?device_id=)
+    await check('GET /api/scans and GET /api/scans/{id} attach Bearer auth without ?device_id= and resolve media URLs', async () => {
       const calls = [];
       const sampleReport = {
         ...mockMod.MOCK_SCAN_REPORTS[0],
-        image_urls: ['/api/media/scan-images/dev-1/scan-1/page1.jpg?device_id=dev-1'],
-        audio_summary_url: '/api/media/kannada-audio/dev-1/scan-1/summary.wav?device_id=dev-1',
+        image_urls: ['/api/media/scan-images/dev-1/scan-1/page1.jpg?exp=999999&sig=abc'],
+        audio_summary_url: '/api/media/kannada-audio/dev-1/scan-1/summary.wav?exp=999999&sig=def',
         findings: mockMod.MOCK_SCAN_REPORTS[0].findings.map((f, idx) => ({
           ...f,
-          audio_url: idx === 0 ? '/api/media/kannada-audio/dev-1/scan-1/f1.wav?device_id=dev-1' : null,
+          audio_url: idx === 0 ? '/api/media/kannada-audio/dev-1/scan-1/f1.wav?exp=999999&sig=ghi' : null,
         })),
       };
       const fakeFetch = async (url, init) => {
-        calls.push({ url: String(url), method: init?.method });
-        if (String(url).includes('/api/scans?')) {
+        calls.push({ url: String(url), method: init?.method, headers: init?.headers });
+        if (String(url).endsWith('/api/scans')) {
           return {
             ok: true,
             status: 200,
@@ -338,29 +374,36 @@ async function main() {
       const client = apiMod.createApiClient({
         baseUrl: 'https://kavach.test',
         useMock: false,
+        authToken: TEST_TOKEN,
         fetchImpl: fakeFetch,
       });
 
-      const list = await client.listScans('dev-1');
+      const list = await client.listScans();
       assert.equal(list.length, 1);
-      assert.equal(calls[0].url, 'https://kavach.test/api/scans?device_id=dev-1');
+      assert.equal(calls[0].url, 'https://kavach.test/api/scans');
       assert.equal(calls[0].method, 'GET');
+      assert.equal(calls[0].headers?.Authorization, `Bearer ${TEST_TOKEN}`);
+      assert.ok(!calls[0].url.includes(TEST_TOKEN));
 
-      const report = await client.getScanReport('scan/1', 'dev-1');
-      assert.equal(calls[1].url, 'https://kavach.test/api/scans/scan%2F1?device_id=dev-1');
+      const report = await client.getScanReport('scan/1');
+      assert.equal(calls[1].url, 'https://kavach.test/api/scans/scan%2F1');
       assert.equal(calls[1].method, 'GET');
+      assert.equal(calls[1].headers?.Authorization, `Bearer ${TEST_TOKEN}`);
+      assert.ok(!calls[1].url.includes('device_id='));
+      assert.ok(!calls[1].url.includes(TEST_TOKEN));
       assert.equal(
         report.image_urls[0],
-        'https://kavach.test/api/media/scan-images/dev-1/scan-1/page1.jpg?device_id=dev-1'
+        'https://kavach.test/api/media/scan-images/dev-1/scan-1/page1.jpg?exp=999999&sig=abc'
       );
       assert.equal(
         report.audio_summary_url,
-        'https://kavach.test/api/media/kannada-audio/dev-1/scan-1/summary.wav?device_id=dev-1'
+        'https://kavach.test/api/media/kannada-audio/dev-1/scan-1/summary.wav?exp=999999&sig=def'
       );
       assert.equal(
         report.findings[0].audio_url,
-        'https://kavach.test/api/media/kannada-audio/dev-1/scan-1/f1.wav?device_id=dev-1'
+        'https://kavach.test/api/media/kannada-audio/dev-1/scan-1/f1.wav?exp=999999&sig=ghi'
       );
+      assert.ok(!report.image_urls[0].includes(TEST_TOKEN));
     });
 
     // 6. POST /api/legibility and POST /api/scan multipart field contract (Expo SDK 58 bytes() part)
@@ -400,6 +443,7 @@ async function main() {
       const client = apiMod.createApiClient({
         baseUrl: 'https://kavach.test',
         useMock: false,
+        authToken: TEST_TOKEN,
         platformOS: 'native',
         fetchImpl: fakeFetch,
       });
@@ -411,7 +455,8 @@ async function main() {
       assert.equal(leg.is_legible, false);
       assert.equal(captured[0].url, 'https://kavach.test/api/legibility');
       assert.equal(captured[0].init.method, 'POST');
-      assert.equal(captured[0].init.headers, undefined);
+      assert.deepEqual(captured[0].init.headers, { Authorization: `Bearer ${TEST_TOKEN}` });
+      assert.equal(captured[0].init.headers['Content-Type'], undefined);
       const legBody = captured[0].init.body;
       assert.equal(legBody.get('page_number'), '2');
       assert.ok(legBody.has('file'));
@@ -435,7 +480,8 @@ async function main() {
         language: 'kn',
       });
       assert.equal(captured[1].url, 'https://kavach.test/api/scan');
-      assert.equal(captured[1].init.headers, undefined);
+      assert.deepEqual(captured[1].init.headers, { Authorization: `Bearer ${TEST_TOKEN}` });
+      assert.equal(captured[1].init.headers['Content-Type'], undefined);
       const scanBody = captured[1].init.body;
       assert.equal(scanBody.get('device_id'), 'dev-xyz');
       assert.equal(scanBody.get('doc_type'), 'supplier_quote');
@@ -507,6 +553,7 @@ async function main() {
       const serializationErrClient = apiMod.createApiClient({
         baseUrl: 'https://kavach.test',
         useMock: false,
+        authToken: TEST_TOKEN,
         platformOS: 'native',
         fetchImpl: async (url) => {
           if (String(url).startsWith('file:///')) {
@@ -540,6 +587,7 @@ async function main() {
         apiMod.createApiClient({
           baseUrl: 'https://kavach.test',
           useMock: false,
+          authToken: TEST_TOKEN,
           fetchImpl: async () => ({
             ok: false,
             status,
@@ -548,7 +596,7 @@ async function main() {
         });
 
       await assert.rejects(
-        () => errorClient(404, JSON.stringify({ detail: 'Scan not found.' })).getScanReport('x', 'd'),
+        () => errorClient(404, JSON.stringify({ detail: 'Scan not found.' })).getScanReport('x'),
         (err) => err instanceof apiMod.ApiError && err.status === 404 && err.message === 'Scan not found.' && err.retryable === false
       );
       await assert.rejects(
@@ -556,24 +604,25 @@ async function main() {
           errorClient(
             422,
             JSON.stringify({ detail: [{ loc: ['body', 'doc_type'], msg: 'Input should be shop_lease' }] })
-          ).listScans('d'),
+          ).listScans(),
         (err) =>
           err instanceof apiMod.ApiError &&
           err.status === 422 &&
           err.message.includes('body.doc_type: Input should be shop_lease')
       );
       await assert.rejects(
-        () => errorClient(413, '').listScans('d'),
+        () => errorClient(413, '').listScans(),
         (err) => err instanceof apiMod.ApiError && err.status === 413 && /too large/i.test(err.message)
       );
       await assert.rejects(
-        () => errorClient(502, '').listScans('d'),
+        () => errorClient(502, '').listScans(),
         (err) => err instanceof apiMod.ApiError && err.status === 502 && err.retryable === true
       );
 
       const timeoutClient = apiMod.createApiClient({
         baseUrl: 'https://kavach.test',
         useMock: false,
+        authToken: TEST_TOKEN,
         listTimeoutMs: 15,
         fetchImpl: (_url, init) =>
           new Promise((_resolve, reject) => {
@@ -585,7 +634,7 @@ async function main() {
           }),
       });
       await assert.rejects(
-        () => timeoutClient.listScans('d'),
+        () => timeoutClient.listScans(),
         (err) => err instanceof apiMod.ApiError && err.code === 'TIMEOUT' && err.retryable === true
       );
     });
@@ -662,6 +711,7 @@ async function main() {
       assert.equal(pkg.dependencies.undefined, undefined);
       for (const dep of [
         'expo-crypto',
+        'expo-secure-store',
         '@react-native-async-storage/async-storage',
         'expo-font',
         '@expo-google-fonts/inter',
@@ -789,6 +839,7 @@ async function main() {
       const clientDecode = apiMod.createApiClient({
         baseUrl: 'https://kavach.test',
         useMock: false,
+        authToken: TEST_TOKEN,
         fetchImpl: fakeFetchDecode,
       });
       await clientDecode.checkLegibility(
@@ -843,6 +894,7 @@ async function main() {
         const clientXhr = apiMod.createApiClient({
           baseUrl: 'https://kavach.test',
           useMock: false,
+          authToken: TEST_TOKEN,
           fetchImpl: fakeFetchRejectFile,
         });
         await clientXhr.checkLegibility(
@@ -913,6 +965,773 @@ async function main() {
       assert.equal(typeof appJson?.expo?.android?.versionCode, 'number');
       assert.ok(Number.isInteger(appJson.expo.android.versionCode));
       assert.ok(appJson.expo.android.versionCode >= 1);
+    });
+
+    // 18. Phase 1B SecureStore registration, persistence, concurrency, corruption, rotation, reconnect, no leakage
+    await check('Phase 1B device auth lifecycle (SecureStore, register once, rotate, reconnect, no leakage)', async () => {
+      deviceIdMod.resetDeviceIdCacheForTests();
+      secureStoreMap.clear();
+      secureStoreAvailable = true;
+      failNextSecureSet = false;
+      failNextSecureDelete = false;
+      secureStoreOptionCalls.length = 0;
+
+      let registerCalls = 0;
+      let rotateCalls = 0;
+      const firstToken = 'tok_first_0123456789abcdef0123456789abcdef';
+      const rotatedToken = 'tok_rotat_fedcba9876543210fedcba9876543210';
+      const thirdToken = 'tok_third_123456789abcdef0123456789abcde';
+      const issuedId = '11111111-2222-4333-8444-555555555555';
+      const newIssuedId = '99999999-8888-4777-8666-555555555555';
+      const apiCalls = [];
+      let rotateShouldFail = false;
+      let registerShouldFail = false;
+      let nextIssuedId = issuedId;
+      let nextIssuedToken = firstToken;
+      let nextRotateDeviceId = issuedId;
+      let nextRotateToken = rotatedToken;
+      const sampleJpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+      const origWarn = console.warn;
+      const warnedLogs = [];
+      console.warn = (...args) => warnedLogs.push(JSON.stringify(args));
+
+      try {
+        const authFetch = async (url, init) => {
+          const u = String(url);
+          if (u.startsWith('file:///')) {
+            return {
+              ok: true,
+              status: 200,
+              arrayBuffer: async () => sampleJpegBytes.slice().buffer,
+            };
+          }
+          apiCalls.push({ url: u, method: init?.method, headers: init?.headers, body: init?.body });
+          if (u.endsWith('/api/devices/register')) {
+            registerCalls += 1;
+            if (registerShouldFail) {
+              throw new TypeError('network down');
+            }
+            await new Promise((r) => setTimeout(r, 15));
+            return {
+              ok: true,
+              status: 201,
+              text: async () =>
+                JSON.stringify({
+                  device_id: nextIssuedId,
+                  device_token: nextIssuedToken,
+                  token_type: 'Bearer',
+                }),
+            };
+          }
+          if (u.endsWith('/api/devices/rotate')) {
+            rotateCalls += 1;
+            if (rotateShouldFail) {
+              return {
+                ok: false,
+                status: 500,
+                text: async () => JSON.stringify({ detail: 'rotation failed' }),
+              };
+            }
+            await new Promise((r) => setTimeout(r, 15));
+            return {
+              ok: true,
+              status: 200,
+              text: async () =>
+                JSON.stringify({
+                  device_id: nextRotateDeviceId,
+                  device_token: nextRotateToken,
+                  token_type: 'Bearer',
+                }),
+            };
+          }
+          if (u.endsWith('/api/scan')) {
+            return {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify(mockMod.MOCK_SCAN_REPORTS[0]),
+            };
+          }
+          return { ok: true, status: 200, text: async () => JSON.stringify([]) };
+        };
+
+        const client = apiMod.createApiClient({
+          baseUrl: 'https://kavach.test',
+          useMock: false,
+          fetchImpl: authFetch,
+        });
+
+        // 18a. Uninitialized client fails closed instead of making unauthenticated calls.
+        await assert.rejects(
+          () => client.listScans(),
+          (err) => err instanceof apiMod.ApiError && err.code === 'CONFIG_ERROR'
+        );
+
+        // 18b. SecureStore unavailable fails closed WITHOUT calling registerFn.
+        secureStoreAvailable = false;
+        registerCalls = 0;
+        await assert.rejects(
+          () => deviceIdMod.initializeDeviceSession(() => client.registerDevice()),
+          /unavailable/i
+        );
+        assert.equal(registerCalls, 0);
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        secureStoreAvailable = true;
+
+        // 18c. api.registerDevice rejects malformed device_id values (L-3).
+        for (const badId of ['../evil', '', '   ', 'dev id', 'a'.repeat(129)]) {
+          nextIssuedId = badId;
+          await assert.rejects(
+            () => client.registerDevice(),
+            (err) => err instanceof apiMod.ApiError && err.code === 'PARSE_ERROR'
+          );
+        }
+        nextIssuedId = issuedId;
+
+        // 18d. Registration network failure throws cleanly (no silent unauth session).
+        registerShouldFail = true;
+        await assert.rejects(() =>
+          deviceIdMod.initializeDeviceSession(() => client.registerDevice())
+        );
+        assert.equal(secureStoreMap.size, 0);
+        registerShouldFail = false;
+
+        // 18e. Failed SecureStore setItemAsync during registration leaves cache and store empty.
+        failNextSecureSet = true;
+        await assert.rejects(
+          () => deviceIdMod.initializeDeviceSession(() => client.registerDevice()),
+          /write failed/i
+        );
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        assert.equal(secureStoreMap.size, 0);
+
+        // 18f. Concurrent first-launch startup registers ONLY ONCE and persists in SecureStore.
+        registerCalls = 0;
+        const [s1, s2] = await Promise.all([
+          deviceIdMod.initializeDeviceSession(() => client.registerDevice()),
+          deviceIdMod.initializeDeviceSession(() => client.registerDevice()),
+        ]);
+        assert.equal(registerCalls, 1);
+        assert.equal(s1.deviceId, issuedId);
+        assert.equal(s1.deviceToken, firstToken);
+        assert.deepEqual(s1, s2);
+        assert.ok(secureStoreMap.has(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY));
+
+        // 18g. Subsequent launch (memory cache cleared) reuses SecureStore credentials without re-registering.
+        deviceIdMod.resetDeviceIdCacheForTests();
+        const reloaded = await deviceIdMod.initializeDeviceSession(() => client.registerDevice());
+        assert.equal(registerCalls, 1);
+        assert.equal(reloaded.deviceToken, firstToken);
+
+        // 18h. Corrupted/incomplete stored credentials are cleared and cleanly re-registered.
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.set(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY, '{"device_id":"only-id"}');
+        const recovered = await deviceIdMod.initializeDeviceSession(() => client.registerDevice());
+        assert.equal(registerCalls, 2);
+        assert.equal(recovered.deviceToken, firstToken);
+
+        // 18i. submitScan omits device_id from multipart FormData when deviceId is undefined.
+        client.setAuthToken(firstToken);
+        await client.submitScan({
+          files: [{ uri: 'file:///p1.jpg', name: 'p1.jpg', type: 'image/jpeg' }],
+          docType: 'shop_lease',
+          businessProfile: 'udyam_micro',
+          language: 'en',
+        });
+        const scanCall = apiCalls.find((c) => c.url.endsWith('/api/scan'));
+        assert.ok(scanCall);
+        assert.equal(scanCall.headers?.Authorization, `Bearer ${firstToken}`);
+        assert.equal(scanCall.body.has('device_id'), false);
+
+        // 18j. Failed rotation MUST leave existing valid token untouched in SecureStore and memory.
+        rotateShouldFail = true;
+        await assert.rejects(() =>
+          deviceIdMod.rotateDeviceSession((tok) => client.rotateDeviceToken(tok))
+        );
+        assert.equal(deviceIdMod.getCachedDeviceCredentials().deviceToken, firstToken);
+        rotateShouldFail = false;
+
+        // 18k. Mismatched device_id in rotation response is rejected & preserves previous credentials.
+        nextRotateDeviceId = '22222222-3333-4444-8555-666666666666';
+        await assert.rejects(
+          () => deviceIdMod.rotateDeviceSession((tok) => client.rotateDeviceToken(tok)),
+          /did not match/i
+        );
+        assert.equal(deviceIdMod.getCachedDeviceCredentials().deviceToken, firstToken);
+        assert.equal(
+          deviceIdMod.parseStoredCredentials(
+            secureStoreMap.get(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY)
+          ).deviceToken,
+          firstToken
+        );
+        nextRotateDeviceId = issuedId;
+
+        // 18l. Failed SecureStore write during rotation preserves previous local credentials.
+        failNextSecureSet = true;
+        await assert.rejects(
+          () => deviceIdMod.rotateDeviceSession((tok) => client.rotateDeviceToken(tok)),
+          /write failed/i
+        );
+        assert.equal(deviceIdMod.getCachedDeviceCredentials().deviceToken, firstToken);
+        assert.equal(
+          deviceIdMod.parseStoredCredentials(
+            secureStoreMap.get(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY)
+          ).deviceToken,
+          firstToken
+        );
+
+        // 18m. Concurrent rotateDeviceSession calls are single-flight (exactly 1 rotation request).
+        rotateCalls = 0;
+        const [rot1, rot2] = await Promise.all([
+          deviceIdMod.rotateDeviceSession((tok) => client.rotateDeviceToken(tok)),
+          deviceIdMod.rotateDeviceSession((tok) => client.rotateDeviceToken(tok)),
+        ]);
+        assert.equal(rotateCalls, 1);
+        assert.equal(rot1.deviceId, issuedId);
+        assert.equal(rot1.deviceToken, rotatedToken);
+        assert.deepEqual(rot1, rot2);
+        assert.equal(
+          deviceIdMod.parseStoredCredentials(
+            secureStoreMap.get(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY)
+          ).deviceToken,
+          rotatedToken
+        );
+
+        // 18n. Race guard (L-2): clearDeviceCredentials invalidates in-flight init & rotate.
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.clear();
+        const raceInit = deviceIdMod.initializeDeviceSession(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          return { deviceId: issuedId, deviceToken: thirdToken };
+        });
+        await new Promise((r) => setTimeout(r, 5));
+        await deviceIdMod.clearDeviceCredentials();
+        await assert.rejects(() => raceInit, /cleared/i);
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        assert.equal(secureStoreMap.size, 0);
+
+        await deviceIdMod.persistDeviceCredentials({ deviceId: issuedId, deviceToken: firstToken });
+        const raceRotate = deviceIdMod.rotateDeviceSession(async () => {
+          await new Promise((r) => setTimeout(r, 20));
+          return { deviceId: issuedId, deviceToken: thirdToken };
+        });
+        await new Promise((r) => setTimeout(r, 5));
+        await deviceIdMod.clearDeviceCredentials();
+        await assert.rejects(() => raceRotate, /cleared/i);
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        assert.equal(secureStoreMap.size, 0);
+
+        // 18o. reconnectDeviceSession failure paths & single-flight success.
+        await deviceIdMod.persistDeviceCredentials({ deviceId: issuedId, deviceToken: firstToken });
+        let clearedHookCalls = 0;
+
+        // Strict delete failure aborts reconnect without calling registerFn.
+        registerCalls = 0;
+        failNextSecureDelete = true;
+        await assert.rejects(
+          () =>
+            deviceIdMod.reconnectDeviceSession(() => client.registerDevice(), {
+              onCredentialsCleared: () => {
+                clearedHookCalls += 1;
+              },
+            }),
+          /delete failed/i
+        );
+        assert.equal(registerCalls, 0);
+        assert.equal(clearedHookCalls, 0);
+
+        // SecureStore unavailable during reconnect fails closed without calling registerFn.
+        secureStoreAvailable = false;
+        await assert.rejects(
+          () =>
+            deviceIdMod.reconnectDeviceSession(() => client.registerDevice(), {
+              onCredentialsCleared: () => {
+                clearedHookCalls += 1;
+              },
+            }),
+          /unavailable/i
+        );
+        assert.equal(registerCalls, 0);
+        secureStoreAvailable = true;
+
+        // Registration network failure after clear leaves store and cache empty.
+        registerShouldFail = true;
+        await assert.rejects(() =>
+          deviceIdMod.reconnectDeviceSession(() => client.registerDevice(), {
+            onCredentialsCleared: () => {
+              clearedHookCalls += 1;
+            },
+          })
+        );
+        assert.equal(clearedHookCalls, 1);
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        assert.equal(secureStoreMap.size, 0);
+        registerShouldFail = false;
+
+        // Concurrent reconnect calls run single-flight and persist the new identity.
+        nextIssuedId = newIssuedId;
+        nextIssuedToken = thirdToken;
+        registerCalls = 0;
+        clearedHookCalls = 0;
+        const [rc1, rc2] = await Promise.all([
+          deviceIdMod.reconnectDeviceSession(() => client.registerDevice(), {
+            onCredentialsCleared: () => {
+              clearedHookCalls += 1;
+            },
+          }),
+          deviceIdMod.reconnectDeviceSession(() => client.registerDevice(), {
+            onCredentialsCleared: () => {
+              clearedHookCalls += 1;
+            },
+          }),
+        ]);
+        assert.equal(registerCalls, 1);
+        assert.equal(clearedHookCalls, 1);
+        assert.equal(rc1.deviceId, newIssuedId);
+        assert.equal(rc1.deviceToken, thirdToken);
+        assert.deepEqual(rc1, rc2);
+        assert.equal(
+          deviceIdMod.parseStoredCredentials(
+            secureStoreMap.get(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY)
+          ).deviceId,
+          newIssuedId
+        );
+
+        // 18p. Every SecureStore get/set/delete call passes AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY.
+        assert.ok(secureStoreOptionCalls.length > 0);
+        for (const op of ['get', 'set', 'delete']) {
+          assert.ok(
+            secureStoreOptionCalls.some((c) => c.op === op),
+            `Expected SecureStore ${op} call`
+          );
+        }
+        for (const call of secureStoreOptionCalls) {
+          assert.deepEqual(call.options, {
+            keychainAccessible: 1,
+          });
+        }
+
+        // 18q. R-1: Bridge snapshot-then-yield during loadDeviceCredentials cannot resurrect cleared creds
+        // or delete a newer SecureStore entry after generation advances.
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.clear();
+        await deviceIdMod.persistDeviceCredentials({ deviceId: issuedId, deviceToken: firstToken });
+        deviceIdMod.resetDeviceIdCacheForTests();
+        snapshotDelayGetMs = 30;
+        const staleLoadInit = deviceIdMod.initializeDeviceSession(async () => ({
+          deviceId: newIssuedId,
+          deviceToken: thirdToken,
+        }));
+        await new Promise((r) => setTimeout(r, 5));
+        await deviceIdMod.clearDeviceCredentials();
+        await assert.rejects(() => staleLoadInit, /cleared/i);
+        assert.equal(deviceIdMod.getCachedDeviceCredentials(), null);
+        assert.equal(secureStoreMap.size, 0);
+        snapshotDelayGetMs = 0;
+        const afterClearInit = await deviceIdMod.initializeDeviceSession(async () => ({
+          deviceId: newIssuedId,
+          deviceToken: thirdToken,
+        }));
+        assert.equal(afterClearInit.deviceId, newIssuedId);
+        assert.equal(afterClearInit.deviceToken, thirdToken);
+
+        // Stale corrupt read must NOT delete a newer valid entry written after clear.
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.set(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY, '{"bad":true}');
+        snapshotDelayGetMs = 30;
+        const staleCorruptLoad = deviceIdMod.loadDeviceCredentials();
+        await new Promise((r) => setTimeout(r, 5));
+        await deviceIdMod.clearDeviceCredentials();
+        snapshotDelayGetMs = 0;
+        await deviceIdMod.persistDeviceCredentials({ deviceId: newIssuedId, deviceToken: thirdToken });
+        assert.equal(await staleCorruptLoad, null);
+        assert.equal(
+          deviceIdMod.parseStoredCredentials(
+            secureStoreMap.get(deviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY)
+          ).deviceId,
+          newIssuedId
+        );
+
+        // 18r. R-2: Concurrent initializeDeviceSession() joins active reconnectDeviceSession() (1 register call).
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.clear();
+        await deviceIdMod.persistDeviceCredentials({ deviceId: issuedId, deviceToken: firstToken });
+        registerCalls = 0;
+        let resolveReconnectReg;
+        const reconnectGate = new Promise((r) => {
+          resolveReconnectReg = r;
+        });
+        const activeReconnect = deviceIdMod.reconnectDeviceSession(async () => {
+          registerCalls += 1;
+          await reconnectGate;
+          return { deviceId: newIssuedId, deviceToken: thirdToken };
+        });
+        await new Promise((r) => setTimeout(r, 5));
+        // Concurrent rotate during reconnect must be rejected (R-6 lower-level guard).
+        await assert.rejects(
+          () => deviceIdMod.rotateDeviceSession(async () => ({ deviceId: newIssuedId, deviceToken: rotatedToken })),
+          /reconnect/i
+        );
+        const joinedInit = deviceIdMod.initializeDeviceSession(async () => {
+          registerCalls += 1;
+          return { deviceId: issuedId, deviceToken: rotatedToken };
+        });
+        resolveReconnectReg();
+        const [recOut, initOut] = await Promise.all([activeReconnect, joinedInit]);
+        assert.equal(registerCalls, 1);
+        assert.equal(recOut.deviceId, newIssuedId);
+        assert.equal(initOut.deviceId, newIssuedId);
+        assert.deepEqual(recOut, initOut);
+
+        // 18s. R-4: clearDeviceCredentials({ strict: true }) checks availability before clearing memory.
+        secureStoreAvailable = false;
+        await assert.rejects(
+          () => deviceIdMod.clearDeviceCredentials({ strict: true }),
+          /unavailable/i
+        );
+        assert.equal(deviceIdMod.getCachedDeviceCredentials().deviceId, newIssuedId);
+        secureStoreAvailable = true;
+
+        // 18t. No raw token leaked into URLs or __DEV__ logs.
+        for (const call of apiCalls) {
+          assert.ok(!call.url.includes(firstToken));
+          assert.ok(!call.url.includes(rotatedToken));
+          assert.ok(!call.url.includes(thirdToken));
+        }
+        const logsJoined = warnedLogs.join(' ');
+        assert.ok(!logsJoined.includes(firstToken));
+        assert.ok(!logsJoined.includes(rotatedToken));
+        assert.ok(!logsJoined.includes(thirdToken));
+      } finally {
+        console.warn = origWarn;
+        snapshotDelayGetMs = 0;
+        deviceIdMod.resetDeviceIdCacheForTests();
+        secureStoreMap.clear();
+        secureStoreAvailable = true;
+        failNextSecureSet = false;
+        failNextSecureDelete = false;
+      }
+    });
+
+    // 19. Phase 1B AppContext concurrency: identity epoch (R-3), expired retry (R-5), rotate/reconnect & rotate 401 (R-6)
+    await check('AppContext deferred concurrency (identity epoch, expired retry, rotate vs reconnect, rotate 401)', async () => {
+      const ctxTsconfig = path.join(outDir, 'tsconfig.appctx.json');
+      fs.writeFileSync(
+        ctxTsconfig,
+        JSON.stringify(
+          {
+            compilerOptions: {
+              outDir,
+              rootDir: mobileRoot,
+              module: 'commonjs',
+              target: 'ES2020',
+              jsx: 'react-jsx',
+              moduleResolution: 'node',
+              strict: false,
+              esModuleInterop: true,
+              skipLibCheck: true,
+              baseUrl: mobileRoot,
+              typeRoots: [path.join(nmDir, '@types')],
+              paths: {
+                '@/*': [path.join(mobileRoot, '*')],
+                'react-native': [path.join(nmDir, 'react-native', 'types_generated', 'index.d.ts')],
+                '*': [path.join(nmDir, '*')],
+              },
+            },
+            files: [
+              path.join(mobileRoot, 'context', 'AppContext.tsx'),
+              path.join(mobileRoot, 'services', 'deviceId.ts'),
+              path.join(mobileRoot, 'services', 'api.ts'),
+              path.join(mobileRoot, 'services', 'mockData.ts'),
+            ],
+          },
+          null,
+          2
+        )
+      );
+      execFileSync(process.execPath, [tscScript, '--project', ctxTsconfig], { stdio: 'pipe' });
+
+      const ctxStates = [];
+      const ctxRefs = [];
+      let cStateIdx = 0;
+      let cRefIdx = 0;
+      let cEffects = [];
+
+      const deferred = () => {
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      const oldId = '11111111-2222-4333-8444-555555555555';
+      const newId = '99999999-8888-4777-8666-555555555555';
+      const oldTok = 'tok_ctx_old_0123456789abcdef0123456789abc';
+      const newTok = 'tok_ctx_new_0123456789abcdef0123456789abc';
+      const oldSummary = mockMod.deriveScanSummary({
+        ...mockMod.MOCK_SCAN_REPORTS[0],
+        id: 'scan-old-identity',
+        title: 'OLD IDENTITY SCAN',
+      });
+      const newSummary = mockMod.deriveScanSummary({
+        ...mockMod.MOCK_SCAN_REPORTS[0],
+        id: 'scan-new-identity',
+        title: 'NEW IDENTITY SCAN',
+      });
+      const oldReport = {
+        ...mockMod.MOCK_SCAN_REPORTS[0],
+        id: 'scan-old-identity',
+        title: 'OLD IDENTITY REPORT',
+      };
+
+      let listScansImpl = async () => [oldSummary];
+      let getReportImpl = async () => oldReport;
+      let registerImpl = async () => ({ deviceId: newId, deviceToken: newTok });
+      let rotateImpl = async () => {
+        throw new apiMod.ApiError('HTTP_ERROR', 'Invalid bearer token.', {
+          status: 401,
+          retryable: false,
+        });
+      };
+      let currentTokenOnClient = null;
+      const fakeApiClient = {
+        isConfigured: true,
+        setAuthToken: (tok) => {
+          currentTokenOnClient = tok;
+        },
+        registerDevice: () => registerImpl(),
+        rotateDeviceToken: (tok) => rotateImpl(tok),
+        listScans: () => listScansImpl(),
+        getScanReport: (id) => getReportImpl(id),
+      };
+
+      const prevLoad = Module._load;
+      const ctxStore = new Map();
+      let ctxModule;
+      Module._load = function ctxPatch(request, parent, isMain) {
+        if (request === 'react/jsx-runtime') {
+          return {
+            jsx: (_type, props) => props.value,
+            jsxs: (_type, props) => props.value,
+            Fragment: 'Fragment',
+          };
+        }
+        if (request === 'react') {
+          return {
+            createContext: () => ({ Provider: 'Provider' }),
+            useContext: () => null,
+            useState: (init) => {
+              const i = cStateIdx++;
+              if (!(i in ctxStates)) {
+                ctxStates[i] = typeof init === 'function' ? init() : init;
+              }
+              return [
+                ctxStates[i],
+                (val) => {
+                  ctxStates[i] = typeof val === 'function' ? val(ctxStates[i]) : val;
+                },
+              ];
+            },
+            useRef: (init) => {
+              const i = cRefIdx++;
+              if (!(i in ctxRefs)) {
+                ctxRefs[i] = { current: init };
+              }
+              return ctxRefs[i];
+            },
+            useCallback: (fn) => fn,
+            useMemo: (fn) => fn(),
+            useEffect: (fn) => {
+              cEffects.push(fn);
+            },
+          };
+        }
+        if (request === 'expo-secure-store') {
+          return {
+            AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY: 1,
+            isAvailableAsync: async () => true,
+            getItemAsync: async (k) => (ctxStore.has(k) ? ctxStore.get(k) : null),
+            setItemAsync: async (k, v) => {
+              ctxStore.set(k, v);
+            },
+            deleteItemAsync: async (k) => {
+              ctxStore.delete(k);
+            },
+          };
+        }
+        if (request === '@/services/api') {
+          return {
+            ApiError: apiMod.ApiError,
+            EXPO_PUBLIC_API_URL: 'https://kavach.test',
+            EXPO_PUBLIC_USE_MOCK: false,
+            apiClient: fakeApiClient,
+          };
+        }
+        if (request.startsWith('@/')) {
+          return prevLoad.call(this, path.join(outDir, `${request.slice(2)}.js`), parent, isMain);
+        }
+        return prevLoad.call(this, request, parent, isMain);
+      };
+
+      try {
+        // Clear require cache for compiled deviceId & AppContext so they pick up ctx stubs.
+        const ctxDeviceIdPath = path.join(outDir, 'services', 'deviceId.js');
+        const ctxAppPath = path.join(outDir, 'context', 'AppContext.js');
+        delete require.cache[ctxDeviceIdPath];
+        delete require.cache[ctxAppPath];
+        const ctxDeviceIdMod = require(ctxDeviceIdPath);
+        ctxModule = require(ctxAppPath);
+
+        ctxDeviceIdMod.resetDeviceIdCacheForTests();
+        ctxStore.clear();
+        await ctxDeviceIdMod.persistDeviceCredentials({ deviceId: oldId, deviceToken: oldTok });
+
+        const renderProvider = (runEffects = false) => {
+          cStateIdx = 0;
+          cRefIdx = 0;
+          cEffects = [];
+          const val = ctxModule.AppProvider({ children: null, fontsLoaded: true });
+          if (runEffects) {
+            for (const eff of cEffects) eff();
+          }
+          return val;
+        };
+
+        // Initial mount & effect settles onto oldId with oldTok.
+        renderProvider(true);
+        await new Promise((r) => setTimeout(r, 15));
+        let ctx = renderProvider(true);
+        await new Promise((r) => setTimeout(r, 15));
+        ctx = renderProvider(false);
+        assert.equal(ctx.deviceId, oldId);
+        assert.equal(currentTokenOnClient, oldTok);
+
+        // F) Rotate returning 401 marks session expired and does NOT delete stored credentials.
+        const rotOk = await ctx.rotateDeviceCredentials();
+        ctx = renderProvider(false);
+        assert.equal(rotOk, false);
+        assert.equal(ctx.deviceAuthExpired, true);
+        assert.equal(ctxStore.has(ctxDeviceIdMod.DEVICE_CREDENTIALS_STORAGE_KEY), true);
+
+        // D) retryDeviceAuth() while expired MUST NOT register or clear expired state.
+        let regCalls = 0;
+        registerImpl = async () => {
+          regCalls += 1;
+          return { deviceId: newId, deviceToken: newTok };
+        };
+        const expiredRetry = await ctx.retryDeviceAuth();
+        ctx = renderProvider(false);
+        assert.equal(expiredRetry.ok, false);
+        assert.equal(regCalls, 0);
+        assert.equal(ctx.deviceAuthExpired, true);
+
+        // C + E) Start old refreshScans() & fetchReportById() (deferred), then reconnect.
+        // While reconnect is in flight, concurrent rotateDeviceCredentials() MUST be rejected.
+        const oldListDef = deferred();
+        const oldReportDef = deferred();
+        const reconnectRegDef = deferred();
+        listScansImpl = () => oldListDef.promise;
+        getReportImpl = () => oldReportDef.promise;
+        registerImpl = () => {
+          regCalls += 1;
+          return reconnectRegDef.promise;
+        };
+
+        const staleListPromise = ctx.refreshScans({ isRefresh: false });
+        const staleReportPromise = ctx.fetchReportById('scan-old-identity');
+        ctx = renderProvider(false);
+
+        const reconnectPromise = ctx.reconnectAsNewDevice();
+        await new Promise((r) => setTimeout(r, 5));
+
+        // E) Rotation during reconnect is rejected without making a rotation call.
+        let rotateCalledDuringReconnect = false;
+        rotateImpl = async () => {
+          rotateCalledDuringReconnect = true;
+          return { deviceId: newId, deviceToken: newTok };
+        };
+        const rotDuringReconnect = await ctx.rotateDeviceCredentials();
+        assert.equal(rotDuringReconnect, false);
+        assert.equal(rotateCalledDuringReconnect, false);
+
+        // Finish reconnect under newId; new history list returns [newSummary].
+        listScansImpl = async () => [newSummary];
+        reconnectRegDef.resolve({ deviceId: newId, deviceToken: newTok });
+        const recResult = await reconnectPromise;
+        ctx = renderProvider(false);
+        assert.equal(recResult.ok, true);
+        assert.equal(ctx.deviceId, newId);
+        assert.equal(currentTokenOnClient, newTok);
+        assert.equal(ctx.deviceAuthExpired, false);
+        assert.deepEqual(
+          ctx.summaries.map((s) => s.id),
+          ['scan-new-identity']
+        );
+
+        // Now resolve stale old-identity refreshScans & fetchReportById AFTER reconnect!
+        // Neither may overwrite summaries, reportsById, deviceAuthExpired, or error state.
+        oldListDef.resolve([oldSummary]);
+        oldReportDef.resolve(oldReport);
+        await Promise.all([staleListPromise, staleReportPromise]);
+        ctx = renderProvider(false);
+        assert.deepEqual(
+          ctx.summaries.map((s) => s.id),
+          ['scan-new-identity']
+        );
+        assert.equal(ctx.getScanById('scan-old-identity'), undefined);
+        assert.equal(ctx.deviceAuthExpired, false);
+        assert.equal(ctx.scansError, null);
+        assert.equal(ctx.scansLoading, false);
+      } finally {
+        Module._load = prevLoad;
+      }
+    });
+
+    // 20. Phase 1B remediation invariants (Android backup, confirmation UX, no auto-reconnect, L-1/L-4)
+    await check('Phase 1B remediation invariants (allowBackup=false, explicit reconnect confirmation, camera auth result)', () => {
+      const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
+      assert.equal(appJson?.expo?.android?.allowBackup, false);
+      assert.ok(
+        Array.isArray(appJson?.expo?.plugins) && appJson.expo.plugins.includes('expo-secure-store')
+      );
+
+      const authCardSrc = fs.readFileSync(
+        path.join(mobileRoot, 'components', 'AuthErrorCard.tsx'),
+        'utf8'
+      );
+      assert.ok(authCardSrc.includes('Alert.alert(s.deviceAuthReconnectTitle, s.deviceAuthReconnectConfirmBody'));
+      assert.ok(authCardSrc.includes("style: 'cancel'"));
+      assert.ok(authCardSrc.includes('onPress: onReconnectConfirm'));
+      assert.ok(authCardSrc.includes('showExpiredAuth ?'));
+      assert.ok(authCardSrc.includes('s.deviceAuthExpiredBody'));
+
+      for (const relPath of [
+        ['app', '(tabs)', 'index.tsx'],
+        ['app', '(tabs)', 'history.tsx'],
+        ['app', 'report', '[id].tsx'],
+        ['app', 'clause', '[scanId]', '[findingId].tsx'],
+      ]) {
+        const src = fs.readFileSync(path.join(mobileRoot, ...relPath), 'utf8');
+        assert.ok(src.includes('<AuthErrorCard'), `${relPath.join('/')} must render AuthErrorCard`);
+        assert.ok(
+          src.includes('reconnectAsNewDevice'),
+          `${relPath.join('/')} must wire reconnectAsNewDevice`
+        );
+      }
+
+      const appCtxSrc = fs.readFileSync(path.join(mobileRoot, 'context', 'AppContext.tsx'), 'utf8');
+      assert.ok(appCtxSrc.includes('reconnectingRef.current'));
+      assert.ok(appCtxSrc.includes('identityEpochRef.current'));
+      assert.ok(appCtxSrc.includes('err.status === 401'));
+      assert.ok(appCtxSrc.includes('setScansLoading(false)'));
+      assert.ok(!appCtxSrc.includes('clearDeviceCredentials('));
+
+      const cameraSrc = fs.readFileSync(path.join(mobileRoot, 'app', 'camera.tsx'), 'utf8');
+      assert.ok(cameraSrc.includes('authResult.ok'));
+      assert.ok(cameraSrc.includes('authResult.deviceId'));
+      assert.ok(cameraSrc.includes('s.deviceAuthReconnectConfirmBody'));
     });
 
     console.log(`\nALL ${passed} WAVE 2 VERIFICATION CHECKS PASSED.`);

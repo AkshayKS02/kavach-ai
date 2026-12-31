@@ -11,6 +11,7 @@ import {
 import { MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { AppContainer } from '@/components/AppContainer';
+import { AuthErrorCard } from '@/components/AuthErrorCard';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { ScanSummaryCard } from '@/components/ScanSummaryCard';
@@ -37,6 +38,10 @@ export default function HistoryScreen() {
     scansLoading,
     scansRefreshing,
     scansError,
+    deviceAuthError,
+    deviceAuthExpired,
+    deviceReconnecting,
+    reconnectAsNewDevice,
     refreshScans,
     getScanSummaries,
   } = useApp();
@@ -124,23 +129,19 @@ export default function HistoryScreen() {
             <ActivityIndicator size="small" color={colors.primary} />
             <Text style={[t('bodyMd'), styles.emptyText]}>{s.loadingScans}</Text>
           </View>
-        ) : scansError ? (
-          <View style={styles.errorCard} accessibilityRole="alert">
-            <Text style={[t('titleMd'), styles.errorTitle]}>
-              {!apiConfigured ? s.apiNotConfiguredTitle : s.scansLoadError}
-            </Text>
-            <Text style={[t('bodyMd'), styles.errorText]}>
-              {!apiConfigured ? s.apiNotConfiguredBody : scansError}
-            </Text>
-            {apiConfigured ? (
-              <PrimaryButton
-                label={s.retry}
-                icon="refresh"
-                variant="secondary"
-                onPress={() => void refreshScans({ isRefresh: false })}
-              />
-            ) : null}
-          </View>
+        ) : scansError || deviceAuthExpired || deviceAuthError ? (
+          <AuthErrorCard
+            apiConfigured={apiConfigured}
+            deviceAuthError={deviceAuthError}
+            deviceAuthExpired={deviceAuthExpired}
+            deviceReconnecting={deviceReconnecting}
+            fallbackTitle={s.scansLoadError}
+            fallbackMessage={scansError ?? s.scansLoadError}
+            language={language}
+            fontsLoaded={fontsLoaded}
+            onRetry={() => void refreshScans({ isRefresh: false })}
+            onReconnectConfirm={() => void reconnectAsNewDevice()}
+          />
         ) : filtered.length > 0 ? (
           <View style={styles.list}>
             {filtered.map((summary) => (

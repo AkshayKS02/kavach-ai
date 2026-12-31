@@ -7,15 +7,33 @@ import type {
   ScanSummary,
 } from '../types/api';
 import {
+  MOCK_DEVICE_ID,
   MOCK_LEGIBILITY_CLEAR,
   MOCK_SCAN_REPORTS,
   deriveScanSummary,
 } from './mockData';
 
+export const DEFAULT_AUTH_TIMEOUT_MS = 15_000;
 export const DEFAULT_LEGIBILITY_TIMEOUT_MS = 20_000;
 export const DEFAULT_SCAN_TIMEOUT_MS = 90_000;
 export const DEFAULT_LIST_TIMEOUT_MS = 15_000;
 export const DEFAULT_REPORT_TIMEOUT_MS = 15_000;
+
+export interface ApiDeviceCredentials {
+  deviceId: string;
+  deviceToken: string;
+}
+
+const SAFE_DEVICE_ID_RE = /^[A-Za-z0-9._-]+$/;
+const SAFE_AUTH_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
+
+function isValidApiDeviceId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > 128) return false;
+  if (cleaned === '.' || cleaned === '..' || cleaned.includes('..')) return false;
+  return SAFE_DEVICE_ID_RE.test(cleaned);
+}
 
 export type ApiErrorCode =
   | 'CONFIG_ERROR'
@@ -54,17 +72,20 @@ export interface UploadImageFile {
 
 export interface SubmitScanParams {
   files: UploadImageFile[];
-  deviceId: string;
+  deviceId?: string;
   docType: DocType;
   businessProfile: BusinessProfile;
   language: Language;
+  authToken?: string;
 }
 
 export interface ApiClientConfig {
   baseUrl?: string;
   useMock?: boolean;
+  authToken?: string | null;
   fetchImpl?: typeof fetch;
   platformOS?: string;
+  authTimeoutMs?: number;
   legibilityTimeoutMs?: number;
   scanTimeoutMs?: number;
   listTimeoutMs?: number;
@@ -111,7 +132,7 @@ export function buildApiUrl(
 }
 
 /**
- * Resolves relative backend media paths (e.g. `/api/media/...?device_id=...`)
+ * Resolves relative backend media paths (e.g. `/api/media/...?exp=...&sig=...`)
  * against the configured API base URL without duplicating existing query params.
  * Absolute `http://`, `https://`, and `file://` URLs are returned unchanged.
  */
@@ -149,6 +170,23 @@ export function normalizeReportMediaUrls(report: ScanReport, baseUrl: string): S
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function validateDeviceCredentialsPayload(data: unknown): ApiDeviceCredentials {
+  if (
+    !isRecord(data) ||
+    !isValidApiDeviceId(data.device_id) ||
+    typeof data.device_token !== 'string' ||
+    !SAFE_AUTH_TOKEN_RE.test(data.device_token)
+  ) {
+    throw new ApiError('PARSE_ERROR', 'Unexpected device registration response from server.', {
+      retryable: true,
+    });
+  }
+  return {
+    deviceId: data.device_id.trim(),
+    deviceToken: data.device_token,
+  };
 }
 
 function validateLegibilityPayload(data: unknown): LegibilityResponse {
@@ -241,12 +279,20 @@ function parseErrorDetail(bodyText: string, status: number): string {
   switch (status) {
     case 400:
       return 'Invalid request or unreadable image.';
+    case 401:
+      return 'Device authentication failed. Please retry connecting this device.';
+    case 403:
+      return 'Access denied for this device.';
     case 404:
       return 'Scan report not found for this device.';
+    case 409:
+      return 'Device credential conflict. Please retry.';
     case 413:
       return 'Uploaded image is too large. Please retake or pick a smaller photo.';
     case 502:
       return 'Document analysis service is temporarily unavailable.';
+    case 503:
+      return 'Kavach authentication service is temporarily unavailable.';
     default:
       return `Server returned error (${status}).`;
   }
@@ -468,13 +514,28 @@ export function createApiClient(config: ApiClientConfig = {}) {
   const useMock = Boolean(config.useMock);
   const fetchImpl = config.fetchImpl ?? globalThis.fetch;
   const platformOS = config.platformOS ?? detectPlatformOS();
+  const authTimeoutMs = config.authTimeoutMs ?? DEFAULT_AUTH_TIMEOUT_MS;
   const legibilityTimeoutMs = config.legibilityTimeoutMs ?? DEFAULT_LEGIBILITY_TIMEOUT_MS;
   const scanTimeoutMs = config.scanTimeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS;
   const listTimeoutMs = config.listTimeoutMs ?? DEFAULT_LIST_TIMEOUT_MS;
   const reportTimeoutMs = config.reportTimeoutMs ?? DEFAULT_REPORT_TIMEOUT_MS;
 
+  let currentAuthToken: string | null = config.authToken ?? null;
+
   // In-memory store for offline mock submissions.
   let mockReports: ScanReport[] = [...MOCK_SCAN_REPORTS];
+
+  const resolveAuthHeader = (tokenOverride?: string | null): Record<string, string> => {
+    const token = tokenOverride !== undefined ? tokenOverride : currentAuthToken;
+    if (!token || !SAFE_AUTH_TOKEN_RE.test(token)) {
+      throw new ApiError(
+        'CONFIG_ERROR',
+        'Device session is not initialized. Please retry connecting this device.',
+        { retryable: true }
+      );
+    }
+    return { Authorization: `Bearer ${token}` };
+  };
 
   const ensureConfigured = () => {
     if (!baseUrl) {
@@ -573,14 +634,46 @@ export function createApiClient(config: ApiClientConfig = {}) {
     isMockMode: useMock,
     isConfigured: useMock || baseUrl.length > 0,
 
+    setAuthToken(token: string | null): void {
+      currentAuthToken = token && SAFE_AUTH_TOKEN_RE.test(token) ? token : null;
+    },
+
+    async registerDevice(): Promise<ApiDeviceCredentials> {
+      if (useMock) {
+        return {
+          deviceId: MOCK_DEVICE_ID,
+          deviceToken: 'mock_offline_token_00000000000000000000000',
+        };
+      }
+      ensureConfigured();
+      const url = buildApiUrl(baseUrl, '/api/devices/register');
+      const data = await requestJson(url, { method: 'POST' }, authTimeoutMs);
+      return validateDeviceCredentialsPayload(data);
+    },
+
+    async rotateDeviceToken(currentToken?: string): Promise<ApiDeviceCredentials> {
+      if (useMock) {
+        throw new ApiError('CONFIG_ERROR', 'Token rotation is unavailable in offline demo mode.', {
+          retryable: false,
+        });
+      }
+      ensureConfigured();
+      const headers = resolveAuthHeader(currentToken);
+      const url = buildApiUrl(baseUrl, '/api/devices/rotate');
+      const data = await requestJson(url, { method: 'POST', headers }, authTimeoutMs);
+      return validateDeviceCredentialsPayload(data);
+    },
+
     async checkLegibility(
       file: UploadImageFile,
-      pageNumber: number
+      pageNumber: number,
+      options?: { authToken?: string }
     ): Promise<LegibilityResponse> {
       if (useMock) {
         return MOCK_LEGIBILITY_CLEAR;
       }
       ensureConfigured();
+      const headers = resolveAuthHeader(options?.authToken);
 
       const formData = new FormData();
       await appendUploadFile(formData, 'file', file, fetchImpl, platformOS);
@@ -590,7 +683,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
       // Do NOT manually set Content-Type; fetch sets the multipart boundary.
       const data = await requestJson(
         url,
-        { method: 'POST', body: formData },
+        { method: 'POST', headers, body: formData },
         legibilityTimeoutMs
       );
       return validateLegibilityPayload(data);
@@ -603,7 +696,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
         const report: ScanReport = {
           ...template,
           id: `scan-${params.docType}-${Date.now()}`,
-          device_id: params.deviceId,
+          device_id: params.deviceId ?? MOCK_DEVICE_ID,
           business_profile: params.businessProfile,
           created_at: new Date().toISOString(),
           image_urls: params.files.map((f) => f.uri),
@@ -617,9 +710,12 @@ export function createApiClient(config: ApiClientConfig = {}) {
       }
 
       ensureConfigured();
+      const headers = resolveAuthHeader(params.authToken);
 
       const formData = new FormData();
-      formData.append('device_id', params.deviceId);
+      if (params.deviceId) {
+        formData.append('device_id', params.deviceId);
+      }
       formData.append('doc_type', params.docType);
       formData.append('business_profile', params.businessProfile);
       formData.append('language', params.language);
@@ -632,25 +728,26 @@ export function createApiClient(config: ApiClientConfig = {}) {
       // Do NOT manually set Content-Type; fetch sets the multipart boundary.
       const data = await requestJson(
         url,
-        { method: 'POST', body: formData },
+        { method: 'POST', headers, body: formData },
         scanTimeoutMs
       );
       const report = validateScanReportPayload(data);
       return normalizeReportMediaUrls(report, baseUrl);
     },
 
-    async listScans(deviceId: string): Promise<ScanSummary[]> {
+    async listScans(authToken?: string): Promise<ScanSummary[]> {
       if (useMock) {
         return mockReports.map(deriveScanSummary);
       }
       ensureConfigured();
+      const headers = resolveAuthHeader(authToken);
 
-      const url = buildApiUrl(baseUrl, '/api/scans', { device_id: deviceId });
-      const data = await requestJson(url, { method: 'GET' }, listTimeoutMs);
+      const url = buildApiUrl(baseUrl, '/api/scans');
+      const data = await requestJson(url, { method: 'GET', headers }, listTimeoutMs);
       return validateScanSummariesPayload(data);
     },
 
-    async getScanReport(scanId: string, deviceId: string): Promise<ScanReport> {
+    async getScanReport(scanId: string, authToken?: string): Promise<ScanReport> {
       if (useMock) {
         const found = mockReports.find((item) => item.id === scanId);
         if (!found) {
@@ -662,12 +759,11 @@ export function createApiClient(config: ApiClientConfig = {}) {
         return found;
       }
       ensureConfigured();
+      const headers = resolveAuthHeader(authToken);
 
       const encodedScanId = encodeURIComponent(scanId);
-      const url = buildApiUrl(baseUrl, `/api/scans/${encodedScanId}`, {
-        device_id: deviceId,
-      });
-      const data = await requestJson(url, { method: 'GET' }, reportTimeoutMs);
+      const url = buildApiUrl(baseUrl, `/api/scans/${encodedScanId}`);
+      const data = await requestJson(url, { method: 'GET', headers }, reportTimeoutMs);
       const report = validateScanReportPayload(data);
       return normalizeReportMediaUrls(report, baseUrl);
     },

@@ -12,6 +12,7 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { AnnotatedDocumentPreview } from '@/components/AnnotatedDocumentPreview';
 import { AppContainer } from '@/components/AppContainer';
+import { AuthErrorCard } from '@/components/AuthErrorCard';
 import { CostComparisonCard } from '@/components/CostComparisonCard';
 import { FindingCard } from '@/components/FindingCard';
 import { KannadaAudioPlayer } from '@/components/KannadaAudioPlayer';
@@ -35,6 +36,10 @@ export default function ReportScreen() {
     fetchReportById,
     reportLoadingById,
     reportErrorById,
+    deviceAuthError,
+    deviceAuthExpired,
+    deviceReconnecting,
+    reconnectAsNewDevice,
     isMockMode,
     apiConfigured,
   } = useApp();
@@ -49,7 +54,7 @@ export default function ReportScreen() {
   const [filterTab, setFilterTab] = useState<ReportFilterTab>('all');
   const [refreshing, setRefreshing] = useState(false);
 
-  // Fetch full report via GET /api/scans/{id}?device_id=<id> when missing (e.g., after reload or deep link).
+  // Fetch full report via GET /api/scans/{id} (Bearer auth) when missing (e.g., after reload or deep link).
   useEffect(() => {
     if (!scanId || report || isMockMode) return;
     void fetchReportById(scanId);
@@ -135,25 +140,33 @@ export default function ReportScreen() {
     );
   }
 
-  if (!report && loadError) {
+  if (!report && (loadError || deviceAuthExpired)) {
     return (
       <AppContainer>
         <View style={styles.notFoundWrap}>
-          <View style={styles.errorCard} accessibilityRole="alert">
-            <Text style={[t('titleMd'), styles.errorTitle]}>
-              {!apiConfigured ? s.apiNotConfiguredTitle : s.reportLoadError}
-            </Text>
-            <Text style={[t('bodyMd'), styles.errorText]}>
-              {!apiConfigured ? s.apiNotConfiguredBody : loadError}
-            </Text>
-          </View>
-          {apiConfigured && scanId ? (
-            <PrimaryButton
-              label={s.retry}
-              icon="refresh"
-              onPress={() => void fetchReportById(scanId, { force: true })}
-            />
-          ) : null}
+          <AuthErrorCard
+            apiConfigured={apiConfigured}
+            deviceAuthError={deviceAuthError}
+            deviceAuthExpired={deviceAuthExpired}
+            deviceReconnecting={deviceReconnecting}
+            fallbackTitle={s.reportLoadError}
+            fallbackMessage={loadError ?? s.reportLoadError}
+            language={language}
+            fontsLoaded={fontsLoaded}
+            onRetry={() => {
+              if (scanId) {
+                void fetchReportById(scanId, { force: true });
+              }
+            }}
+            onReconnectConfirm={() => {
+              void (async () => {
+                const res = await reconnectAsNewDevice();
+                if (res.ok) {
+                  router.replace('/');
+                }
+              })();
+            }}
+          />
           <PrimaryButton
             label={s.returnHome}
             variant="secondary"

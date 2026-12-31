@@ -81,6 +81,19 @@ export const STRINGS = {
     apiNotConfiguredTitle: 'Backend URL not set',
     apiNotConfiguredBody:
       'Set EXPO_PUBLIC_API_URL in mobile/.env, or set EXPO_PUBLIC_USE_MOCK=true for offline demo.',
+    deviceAuthErrorTitle: 'Could not connect device securely',
+    deviceAuthErrorBody:
+      'Please check your internet connection and tap Retry to register this device.',
+    deviceAuthExpiredBody:
+      'This device session is no longer valid. You can reconnect as a new anonymous device below.',
+    deviceAuthReconnectAction: 'Reconnect as New Device',
+    deviceAuthReconnectTitle: 'Reconnect as New Device?',
+    deviceAuthReconnectConfirmBody:
+      'This creates a new anonymous device identity. Previous anonymous scan history will not transfer. Existing server-side records are not deleted by this action.',
+    deviceAuthReconnectConfirm: 'Reconnect',
+    deviceAuthReconnecting: 'Reconnecting device...',
+    deviceAuthReconnectFailed:
+      'Could not reconnect as a new device. Please check your connection and try again.',
     scansLoadError: 'Could not load scans from the server.',
     reportLoadError: 'Could not load this report from the server.',
     emptyLiveScans: 'No scans yet. Tap Scan below to check your first contract.',
@@ -227,6 +240,19 @@ export const STRINGS = {
     apiNotConfiguredTitle: 'ಬ್ಯಾಕೆಂಡ್ URL ಹೊಂದಿಸಲಾಗಿಲ್ಲ',
     apiNotConfiguredBody:
       'mobile/.env ನಲ್ಲಿ EXPO_PUBLIC_API_URL ಹೊಂದಿಸಿ, ಅಥವಾ ಆಫ್‌ಲೈನ್ ಡೆಮೊಗಾಗಿ EXPO_PUBLIC_USE_MOCK=true ಬಳಸಿ.',
+    deviceAuthErrorTitle: 'ಸಾಧನವನ್ನು ಸುರಕ್ಷಿತವಾಗಿ ಸಂಪರ್ಕಿಸಲು ಆಗಲಿಲ್ಲ',
+    deviceAuthErrorBody:
+      'ದಯವಿಟ್ಟು ಇಂಟರ್ನೆಟ್ ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ, ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ ಒತ್ತಿರಿ.',
+    deviceAuthExpiredBody:
+      'ಈ ಸಾಧನದ ಸೆಷನ್ ಇನ್ನು ಮುಂದೆ ಮಾನ್ಯವಾಗಿಲ್ಲ. ಕೆಳಗೆ ಹೊಸ ಅನಾಮಧೇಯ ಸಾಧನವಾಗಿ ಮರುಸಂಪರ್ಕಿಸಬಹುದು.',
+    deviceAuthReconnectAction: 'ಹೊಸ ಸಾಧನವಾಗಿ ಮರುಸಂಪರ್ಕಿಸಿ',
+    deviceAuthReconnectTitle: 'ಹೊಸ ಸಾಧನವಾಗಿ ಮರುಸಂಪರ್ಕಿಸಬೇಕೇ?',
+    deviceAuthReconnectConfirmBody:
+      'ಇದು ಹೊಸ ಅನಾಮಧೇಯ ಸಾಧನದ ಗುರುತನ್ನು ರಚಿಸುತ್ತದೆ. ಹಿಂದಿನ ಅನಾಮಧೇಯ ಸ್ಕ್ಯಾನ್ ಇತಿಹಾಸ ಹೊಸ ಗುರುತಿಗೆ ವರ್ಗಾವಣೆಯಾಗುವುದಿಲ್ಲ. ಸರ್ವರ್‌ನಲ್ಲಿರುವ ಹಳೆಯ ದಾಖಲೆಗಳನ್ನು ಈ ಕ್ರಿಯೆ ಅಳಿಸುವುದಿಲ್ಲ.',
+    deviceAuthReconnectConfirm: 'ಮರುಸಂಪರ್ಕಿಸಿ',
+    deviceAuthReconnecting: 'ಸಾಧನ ಮರುಸಂಪರ್ಕಿಸಲಾಗುತ್ತಿದೆ...',
+    deviceAuthReconnectFailed:
+      'ಹೊಸ ಸಾಧನವಾಗಿ ಮರುಸಂಪರ್ಕಿಸಲು ಆಗಲಿಲ್ಲ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
     scansLoadError: 'ಸರ್ವರ್‌ನಿಂದ ಸ್ಕ್ಯಾನ್‌ಗಳನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.',
     reportLoadError: 'ಸರ್ವರ್‌ನಿಂದ ಈ ವರದಿಯನ್ನು ಲೋಡ್ ಮಾಡಲಾಗಲಿಲ್ಲ.',
     emptyLiveScans: 'ಇನ್ನೂ ಯಾವುದೇ ಸ್ಕ್ಯಾನ್‌ಗಳಿಲ್ಲ. ನಿಮ್ಮ ಮೊದಲ ಒಪ್ಪಂದ ಪರಿಶೀಲಿಸಲು ಕೆಳಗಿನ ಸ್ಕ್ಯಾನ್ ಒತ್ತಿರಿ.',

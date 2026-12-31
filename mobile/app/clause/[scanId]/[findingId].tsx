@@ -15,6 +15,7 @@ import * as Clipboard from 'expo-clipboard';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppContainer } from '@/components/AppContainer';
+import { AuthErrorCard } from '@/components/AuthErrorCard';
 import { PrimaryButton } from '@/components/PrimaryButton';
 import { StatusBadge } from '@/components/StatusBadge';
 import { getStrings } from '@/constants/i18n';
@@ -35,6 +36,10 @@ export default function ClauseDetailScreen() {
     fetchReportById,
     reportLoadingById,
     reportErrorById,
+    deviceAuthError,
+    deviceAuthExpired,
+    deviceReconnecting,
+    reconnectAsNewDevice,
     isMockMode,
     apiConfigured,
   } = useApp();
@@ -104,25 +109,33 @@ export default function ClauseDetailScreen() {
     );
   }
 
-  if (!report && loadError) {
+  if (!report && (loadError || deviceAuthExpired)) {
     return (
       <AppContainer>
         <View style={styles.notFoundWrap}>
-          <View style={styles.errorCard} accessibilityRole="alert">
-            <Text style={[t('titleMd'), styles.errorTitle]}>
-              {!apiConfigured ? s.apiNotConfiguredTitle : s.reportLoadError}
-            </Text>
-            <Text style={[t('bodyMd'), styles.errorText]}>
-              {!apiConfigured ? s.apiNotConfiguredBody : loadError}
-            </Text>
-          </View>
-          {apiConfigured && scanId ? (
-            <PrimaryButton
-              label={s.retry}
-              icon="refresh"
-              onPress={() => void fetchReportById(scanId, { force: true })}
-            />
-          ) : null}
+          <AuthErrorCard
+            apiConfigured={apiConfigured}
+            deviceAuthError={deviceAuthError}
+            deviceAuthExpired={deviceAuthExpired}
+            deviceReconnecting={deviceReconnecting}
+            fallbackTitle={s.reportLoadError}
+            fallbackMessage={loadError ?? s.reportLoadError}
+            language={language}
+            fontsLoaded={fontsLoaded}
+            onRetry={() => {
+              if (scanId) {
+                void fetchReportById(scanId, { force: true });
+              }
+            }}
+            onReconnectConfirm={() => {
+              void (async () => {
+                const res = await reconnectAsNewDevice();
+                if (res.ok) {
+                  router.replace('/');
+                }
+              })();
+            }}
+          />
           <PrimaryButton
             label={s.returnHome}
             variant="secondary"

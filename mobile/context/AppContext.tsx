@@ -8,11 +8,16 @@ import React, {
   useState,
 } from 'react';
 import {
+  ApiError,
   EXPO_PUBLIC_API_URL,
   EXPO_PUBLIC_USE_MOCK,
   apiClient,
 } from '@/services/api';
-import { getOrCreateDeviceId } from '@/services/deviceId';
+import {
+  initializeDeviceSession,
+  reconnectDeviceSession,
+  rotateDeviceSession,
+} from '@/services/deviceId';
 import {
   MOCK_DEVICE_ID,
   MOCK_SCAN_REPORTS,
@@ -27,9 +32,18 @@ import type {
   ScanSummary,
 } from '@/types/api';
 
+export interface AuthOperationResult {
+  ok: boolean;
+  deviceId: string | null;
+  error: string | null;
+}
+
 interface AppContextValue {
   deviceId: string | null;
   deviceReady: boolean;
+  deviceAuthError: string | null;
+  deviceAuthExpired: boolean;
+  deviceReconnecting: boolean;
   isMockMode: boolean;
   apiBaseUrl: string;
   apiConfigured: boolean;
@@ -45,6 +59,10 @@ interface AppContextValue {
   scansError: string | null;
   reportLoadingById: Record<string, boolean>;
   reportErrorById: Record<string, string | null>;
+  retryDeviceAuth: () => Promise<AuthOperationResult>;
+  reconnectAsNewDevice: () => Promise<AuthOperationResult>;
+  reportAuthExpired: (message?: string) => void;
+  rotateDeviceCredentials: () => Promise<boolean>;
   refreshScans: (options?: { isRefresh?: boolean }) => Promise<void>;
   fetchReportById: (id: string, options?: { force?: boolean }) => Promise<ScanReport | null>;
   upsertScanReport: (report: ScanReport) => void;
@@ -80,6 +98,9 @@ export function AppProvider({
     isMockMode ? MOCK_DEVICE_ID : null
   );
   const [deviceReady, setDeviceReady] = useState<boolean>(isMockMode);
+  const [deviceAuthError, setDeviceAuthError] = useState<string | null>(null);
+  const [deviceAuthExpired, setDeviceAuthExpired] = useState<boolean>(false);
+  const [deviceReconnecting, setDeviceReconnecting] = useState<boolean>(false);
 
   const [reportsById, setReportsById] = useState<Record<string, ScanReport>>(
     buildInitialReportsMap
@@ -104,25 +125,146 @@ export function AppProvider({
     activeDeviceIdRef.current = deviceId;
   }, [deviceId]);
 
+  const deviceReadyRef = useRef<boolean>(deviceReady);
+  useEffect(() => {
+    deviceReadyRef.current = deviceReady;
+  }, [deviceReady]);
+
+  const deviceAuthExpiredRef = useRef<boolean>(deviceAuthExpired);
+  useEffect(() => {
+    deviceAuthExpiredRef.current = deviceAuthExpired;
+  }, [deviceAuthExpired]);
+
+  const deviceAuthErrorRef = useRef<string | null>(deviceAuthError);
+  useEffect(() => {
+    deviceAuthErrorRef.current = deviceAuthError;
+  }, [deviceAuthError]);
+
+  const identityEpochRef = useRef<number>(0);
+  const reconnectingRef = useRef<boolean>(false);
+  const skipNextAutoRefreshRef = useRef<boolean>(false);
+
   const inFlightReportsRef = useRef<Map<string, Promise<ScanReport | null>>>(new Map());
 
-  // Load persisted anonymous device UUID once on startup.
+  const reportAuthExpired = useCallback((message?: string) => {
+    if (reconnectingRef.current) return;
+    const resolved =
+      message && message.trim()
+        ? message.trim()
+        : 'Device authentication failed. Please reconnect as a new device.';
+    deviceAuthExpiredRef.current = true;
+    deviceAuthErrorRef.current = resolved;
+    setDeviceAuthExpired(true);
+    setDeviceAuthError(resolved);
+    setScansError(resolved);
+  }, []);
+
+  const ensureAuthenticatedSession = useCallback(async (): Promise<AuthOperationResult> => {
+    if (isMockMode) {
+      return { ok: true, deviceId: MOCK_DEVICE_ID, error: null };
+    }
+    if (!apiConfigured) {
+      const msg =
+        'Backend URL is not configured. Set EXPO_PUBLIC_API_URL or enable EXPO_PUBLIC_USE_MOCK=true.';
+      deviceAuthErrorRef.current = msg;
+      setDeviceAuthError(msg);
+      setScansError(msg);
+      setDeviceReady(false);
+      deviceReadyRef.current = false;
+      setScansLoading(false);
+      setScansRefreshing(false);
+      return { ok: false, deviceId: null, error: msg };
+    }
+    const epoch = identityEpochRef.current;
+    try {
+      const creds = await initializeDeviceSession(() => apiClient.registerDevice());
+      if (epoch !== identityEpochRef.current || reconnectingRef.current) {
+        return {
+          ok: false,
+          deviceId: null,
+          error: 'Device session changed while initializing.',
+        };
+      }
+      apiClient.setAuthToken(creds.deviceToken);
+      setDeviceId(creds.deviceId);
+      activeDeviceIdRef.current = creds.deviceId;
+      deviceAuthErrorRef.current = null;
+      setDeviceAuthError(null);
+      setDeviceAuthExpired(false);
+      deviceAuthExpiredRef.current = false;
+      setDeviceReady(true);
+      deviceReadyRef.current = true;
+      return { ok: true, deviceId: creds.deviceId, error: null };
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not register this device securely. Please retry.';
+      if (epoch !== identityEpochRef.current || reconnectingRef.current) {
+        return { ok: false, deviceId: null, error: message };
+      }
+      apiClient.setAuthToken(null);
+      deviceAuthErrorRef.current = message;
+      setDeviceAuthError(message);
+      setScansError(message);
+      setDeviceReady(false);
+      deviceReadyRef.current = false;
+      setScansLoading(false);
+      setScansRefreshing(false);
+      return { ok: false, deviceId: null, error: message };
+    }
+  }, [apiConfigured, isMockMode]);
+
+  // Load persisted SecureStore credentials (or register once) before any API calls.
   useEffect(() => {
+    if (isMockMode) return;
     let active = true;
-    void getOrCreateDeviceId()
-      .then((id) => {
-        if (!active) return;
-        setDeviceId(id);
-        setDeviceReady(true);
-      })
-      .catch(() => {
-        if (!active) return;
-        setDeviceReady(true);
-      });
+    void (async () => {
+      if (!active) return;
+      await ensureAuthenticatedSession();
+    })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [ensureAuthenticatedSession, isMockMode]);
+
+  const retryDeviceAuth = useCallback(async (): Promise<AuthOperationResult> => {
+    if (isMockMode) {
+      return { ok: true, deviceId: MOCK_DEVICE_ID, error: null };
+    }
+    if (deviceAuthExpiredRef.current) {
+      return {
+        ok: false,
+        deviceId: null,
+        error:
+          deviceAuthErrorRef.current ??
+          'This device session is no longer valid. Please reconnect as a new device.',
+      };
+    }
+    if (reconnectingRef.current) {
+      return {
+        ok: false,
+        deviceId: null,
+        error: 'Device reconnect is already in progress.',
+      };
+    }
+    if (deviceReadyRef.current && activeDeviceIdRef.current) {
+      setScansLoading(false);
+      return { ok: true, deviceId: activeDeviceIdRef.current, error: null };
+    }
+    const epoch = identityEpochRef.current;
+    setScansLoading(true);
+    setScansError(null);
+    deviceAuthErrorRef.current = null;
+    setDeviceAuthError(null);
+    try {
+      return await ensureAuthenticatedSession();
+    } finally {
+      if (epoch === identityEpochRef.current && !reconnectingRef.current) {
+        setScansLoading(false);
+      }
+    }
+  }, [ensureAuthenticatedSession, isMockMode]);
 
   const refreshScans = useCallback(
     async (options?: { isRefresh?: boolean }) => {
@@ -144,11 +286,17 @@ export function AppProvider({
         return;
       }
 
-      let activeDevice = activeDeviceIdRef.current;
-      if (!activeDevice) {
-        activeDevice = await getOrCreateDeviceId();
-        setDeviceId(activeDevice);
-        setDeviceReady(true);
+      if (reconnectingRef.current) {
+        return;
+      }
+
+      const epoch = identityEpochRef.current;
+
+      if (!deviceReadyRef.current || !activeDeviceIdRef.current) {
+        const authResult = await ensureAuthenticatedSession();
+        if (!authResult.ok || epoch !== identityEpochRef.current || reconnectingRef.current) {
+          return;
+        }
       }
 
       if (isRefresh) {
@@ -159,27 +307,198 @@ export function AppProvider({
       setScansError(null);
 
       try {
-        const list = await apiClient.listScans(activeDevice);
+        const list = await apiClient.listScans();
+        if (epoch !== identityEpochRef.current) {
+          return;
+        }
         setSummaries(list);
+        deviceAuthExpiredRef.current = false;
+        deviceAuthErrorRef.current = null;
+        setDeviceAuthExpired(false);
+        setDeviceAuthError(null);
       } catch (err) {
+        if (epoch !== identityEpochRef.current) {
+          return;
+        }
         const message =
           err instanceof Error && err.message
             ? err.message
             : 'Could not load scans from the server.';
+        if (err instanceof ApiError && err.status === 401) {
+          deviceAuthExpiredRef.current = true;
+          deviceAuthErrorRef.current = message;
+          setDeviceAuthExpired(true);
+          setDeviceAuthError(message);
+        }
         setScansError(message);
       } finally {
-        setScansLoading(false);
-        setScansRefreshing(false);
+        if (epoch === identityEpochRef.current) {
+          setScansLoading(false);
+          setScansRefreshing(false);
+        }
       }
     },
-    [apiConfigured, isMockMode]
+    [apiConfigured, ensureAuthenticatedSession, isMockMode]
   );
 
-  // Initial live fetch once persisted device_id is ready.
+  /**
+   * Explicit user-confirmed recovery flow after an unrecoverable 401/auth rejection.
+   * Never invoked automatically. Prevents concurrent runs, clears old local credentials
+   * strictly, clears the in-memory bearer token, registers a brand-new anonymous device,
+   * and refreshes history under the new identity.
+   */
+  const reconnectAsNewDevice = useCallback(async (): Promise<AuthOperationResult> => {
+    if (isMockMode) {
+      return { ok: true, deviceId: MOCK_DEVICE_ID, error: null };
+    }
+    if (!apiConfigured) {
+      const msg =
+        'Backend URL is not configured. Set EXPO_PUBLIC_API_URL or enable EXPO_PUBLIC_USE_MOCK=true.';
+      return { ok: false, deviceId: null, error: msg };
+    }
+    if (reconnectingRef.current) {
+      return {
+        ok: false,
+        deviceId: null,
+        error: 'Device reconnect is already in progress.',
+      };
+    }
+
+    reconnectingRef.current = true;
+    setDeviceReconnecting(true);
+    setScansLoading(true);
+    setScansRefreshing(false);
+    setScansError(null);
+
+    let clearedLocalCredentials = false;
+    let reconnectEpoch = identityEpochRef.current;
+    try {
+      const next = await reconnectDeviceSession(() => apiClient.registerDevice(), {
+        onCredentialsCleared: () => {
+          clearedLocalCredentials = true;
+          identityEpochRef.current += 1;
+          reconnectEpoch = identityEpochRef.current;
+          inFlightReportsRef.current.clear();
+          apiClient.setAuthToken(null);
+          activeDeviceIdRef.current = null;
+          deviceReadyRef.current = false;
+          setDeviceId(null);
+          setDeviceReady(false);
+          setReportsById({});
+          setSummaries([]);
+          setReportLoadingById({});
+          setReportErrorById({});
+        },
+      });
+
+      if (reconnectEpoch !== identityEpochRef.current) {
+        return {
+          ok: false,
+          deviceId: null,
+          error: 'Device session changed during reconnect.',
+        };
+      }
+
+      apiClient.setAuthToken(next.deviceToken);
+      activeDeviceIdRef.current = next.deviceId;
+      deviceReadyRef.current = true;
+      deviceAuthExpiredRef.current = false;
+      deviceAuthErrorRef.current = null;
+      skipNextAutoRefreshRef.current = true;
+      setDeviceId(next.deviceId);
+      setDeviceReady(true);
+      setDeviceAuthError(null);
+      setDeviceAuthExpired(false);
+      setScansError(null);
+
+      // Release reconnect guard before refreshing history under the new identity epoch.
+      reconnectingRef.current = false;
+      await refreshScans({ isRefresh: false });
+      return { ok: true, deviceId: next.deviceId, error: null };
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not reconnect as a new device. Please check your connection and try again.';
+      identityEpochRef.current += 1;
+      inFlightReportsRef.current.clear();
+      apiClient.setAuthToken(null);
+      activeDeviceIdRef.current = null;
+      deviceReadyRef.current = false;
+      deviceAuthErrorRef.current = message;
+      setDeviceId(null);
+      setDeviceReady(false);
+      setDeviceAuthError(message);
+      setScansError(message);
+      setReportLoadingById({});
+      // If old local credentials could NOT be deleted, keep expired state so user stays
+      // on the recovery card; if they were cleared and registration failed transiently,
+      // allow ordinary Retry to re-attempt registration once back online.
+      const keepExpired = !clearedLocalCredentials;
+      deviceAuthExpiredRef.current = keepExpired;
+      setDeviceAuthExpired(keepExpired);
+      setScansLoading(false);
+      setScansRefreshing(false);
+      return { ok: false, deviceId: null, error: message };
+    } finally {
+      reconnectingRef.current = false;
+      setDeviceReconnecting(false);
+    }
+  }, [apiConfigured, isMockMode, refreshScans]);
+
+  /**
+   * Explicit manual bearer-token rotation (never invoked automatically on startup).
+   * Cannot run during reconnect, does not retry on failure, and marks HTTP 401 as
+   * expired without automatically deleting local credentials.
+   */
+  const rotateDeviceCredentials = useCallback(async (): Promise<boolean> => {
+    if (isMockMode || !apiConfigured || reconnectingRef.current) return false;
+    const epoch = identityEpochRef.current;
+    try {
+      const next = await rotateDeviceSession((currentToken) =>
+        apiClient.rotateDeviceToken(currentToken)
+      );
+      if (epoch !== identityEpochRef.current || reconnectingRef.current) {
+        return false;
+      }
+      apiClient.setAuthToken(next.deviceToken);
+      setDeviceId(next.deviceId);
+      activeDeviceIdRef.current = next.deviceId;
+      deviceAuthExpiredRef.current = false;
+      deviceAuthErrorRef.current = null;
+      setDeviceAuthExpired(false);
+      setDeviceAuthError(null);
+      return true;
+    } catch (err) {
+      if (epoch !== identityEpochRef.current || reconnectingRef.current) {
+        return false;
+      }
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not rotate device credentials.';
+      if (err instanceof ApiError && err.status === 401) {
+        deviceAuthExpiredRef.current = true;
+        deviceAuthErrorRef.current = message;
+        setDeviceAuthExpired(true);
+        setScansError(message);
+      } else {
+        deviceAuthErrorRef.current = message;
+      }
+      setDeviceAuthError(message);
+      return false;
+    }
+  }, [apiConfigured, isMockMode]);
+
+  // Initial live fetch once SecureStore session initialization succeeds.
   useEffect(() => {
-    if (!deviceReady || isMockMode) return;
+    if (!deviceReady || !deviceId || isMockMode) return;
+    if (skipNextAutoRefreshRef.current) {
+      skipNextAutoRefreshRef.current = false;
+      return;
+    }
     void refreshScans({ isRefresh: false });
-  }, [deviceReady, isMockMode, refreshScans]);
+  }, [deviceId, deviceReady, isMockMode, refreshScans]);
 
   const upsertScanReport = useCallback((report: ScanReport) => {
     setReportsById((prev) => ({
@@ -219,38 +538,73 @@ export function AppProvider({
         return found;
       }
 
-      const promise = (async (): Promise<ScanReport | null> => {
+      if (reconnectingRef.current) {
+        return null;
+      }
+
+      const epoch = identityEpochRef.current;
+
+      let promise: Promise<ScanReport | null> | null = null;
+      const runFetch = (async (): Promise<ScanReport | null> => {
         setReportLoadingById((prev) => ({ ...prev, [id]: true }));
         setReportErrorById((prev) => ({ ...prev, [id]: null }));
 
         try {
-          let activeDevice = activeDeviceIdRef.current;
-          if (!activeDevice) {
-            activeDevice = await getOrCreateDeviceId();
-            setDeviceId(activeDevice);
-            setDeviceReady(true);
+          if (!deviceReadyRef.current || !activeDeviceIdRef.current) {
+            const authResult = await ensureAuthenticatedSession();
+            if (epoch !== identityEpochRef.current || reconnectingRef.current) {
+              return null;
+            }
+            if (!authResult.ok) {
+              setReportErrorById((prev) => ({
+                ...prev,
+                [id]: authResult.error ?? 'Could not verify this device session. Please retry.',
+              }));
+              return null;
+            }
           }
 
-          const report = await apiClient.getScanReport(id, activeDevice);
+          const report = await apiClient.getScanReport(id);
+          if (epoch !== identityEpochRef.current) {
+            return null;
+          }
+          deviceAuthExpiredRef.current = false;
+          deviceAuthErrorRef.current = null;
+          setDeviceAuthExpired(false);
+          setDeviceAuthError(null);
           upsertScanReport(report);
           return report;
         } catch (err) {
+          if (epoch !== identityEpochRef.current) {
+            return null;
+          }
           const message =
             err instanceof Error && err.message
               ? err.message
               : 'Could not load this report from the server.';
+          if (err instanceof ApiError && err.status === 401) {
+            deviceAuthExpiredRef.current = true;
+            deviceAuthErrorRef.current = message;
+            setDeviceAuthExpired(true);
+            setDeviceAuthError(message);
+          }
           setReportErrorById((prev) => ({ ...prev, [id]: message }));
           return null;
         } finally {
-          setReportLoadingById((prev) => ({ ...prev, [id]: false }));
-          inFlightReportsRef.current.delete(id);
+          if (epoch === identityEpochRef.current) {
+            setReportLoadingById((prev) => ({ ...prev, [id]: false }));
+          }
+          if (promise && inFlightReportsRef.current.get(id) === promise) {
+            inFlightReportsRef.current.delete(id);
+          }
         }
       })();
+      promise = runFetch;
 
       inFlightReportsRef.current.set(id, promise);
       return promise;
     },
-    [isMockMode, upsertScanReport]
+    [ensureAuthenticatedSession, isMockMode, upsertScanReport]
   );
 
   const getScanById = useCallback(
@@ -300,6 +654,9 @@ export function AppProvider({
     () => ({
       deviceId,
       deviceReady,
+      deviceAuthError,
+      deviceAuthExpired,
+      deviceReconnecting,
       isMockMode,
       apiBaseUrl: EXPO_PUBLIC_API_URL,
       apiConfigured,
@@ -315,6 +672,10 @@ export function AppProvider({
       scansError,
       reportLoadingById,
       reportErrorById,
+      retryDeviceAuth,
+      reconnectAsNewDevice,
+      reportAuthExpired,
+      rotateDeviceCredentials,
       refreshScans,
       fetchReportById,
       upsertScanReport,
@@ -326,17 +687,24 @@ export function AppProvider({
       addMockScan,
       apiConfigured,
       businessProfile,
+      deviceAuthError,
+      deviceAuthExpired,
       deviceId,
       deviceReady,
+      deviceReconnecting,
       fetchReportById,
       fontsLoaded,
       getScanById,
       getScanSummaries,
       isMockMode,
       language,
+      reconnectAsNewDevice,
       refreshScans,
+      reportAuthExpired,
       reportErrorById,
       reportLoadingById,
+      retryDeviceAuth,
+      rotateDeviceCredentials,
       scans,
       scansError,
       scansLoading,
