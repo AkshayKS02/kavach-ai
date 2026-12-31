@@ -55,6 +55,16 @@ def _truncate_text(text: str, max_chars: int = SARVAM_MAX_INPUT_CHARS) -> str:
     return cleaned[: max_chars - 1].rstrip() + "…"
 
 
+def _sanitize_error_body(text: str, api_key: Optional[str], max_chars: int = 400) -> str:
+    """Strip any accidental key echo and collapse whitespace before logging."""
+    cleaned = " ".join((text or "").split())
+    if api_key and api_key in cleaned:
+        cleaned = cleaned.replace(api_key, "<REDACTED>")
+    if len(cleaned) > max_chars:
+        return cleaned[: max_chars - 1].rstrip() + "…"
+    return cleaned
+
+
 def synthesize_kannada(
     text: str,
     settings: Settings,
@@ -113,6 +123,20 @@ def synthesize_kannada(
             extension="wav",
             is_mock=False,
         )
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code if exc.response is not None else None
+        raw_body = exc.response.text if exc.response is not None else ""
+        safe_body = _sanitize_error_body(raw_body, settings.sarvam_api_key)
+        logger.warning(
+            "Sarvam TTS request failed: category=%s status=%s body=%s",
+            type(exc).__name__,
+            status_code,
+            safe_body,
+        )
+        return TtsResult(audio_bytes=None, is_mock=False)
     except (httpx.HTTPError, ValueError, KeyError, binascii.Error) as exc:
-        logger.warning("Sarvam TTS request failed: %s", type(exc).__name__)
+        logger.warning(
+            "Sarvam TTS request failed: category=%s",
+            type(exc).__name__,
+        )
         return TtsResult(audio_bytes=None, is_mock=False)

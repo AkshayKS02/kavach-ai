@@ -68,7 +68,7 @@ class Settings:
     gemini_model: str = "gemini-3.5-flash-lite"
     sarvam_api_key: Optional[str] = None
     sarvam_tts_model: str = "bulbul:v4-flash"
-    sarvam_tts_speaker: str = "anushka"
+    sarvam_tts_speaker: str = "chaitra_kn_conversation"
     sarvam_tts_per_finding: bool = False
     supabase_url: Optional[str] = None
     supabase_service_role_key: Optional[str] = None
@@ -117,7 +117,7 @@ def load_settings() -> Settings:
         gemini_model=_clean_env("GEMINI_MODEL") or "gemini-3.5-flash-lite",
         sarvam_api_key=_clean_env("SARVAM_API_KEY"),
         sarvam_tts_model=_clean_env("SARVAM_TTS_MODEL") or "bulbul:v4-flash",
-        sarvam_tts_speaker=_clean_env("SARVAM_TTS_SPEAKER") or "anushka",
+        sarvam_tts_speaker=_clean_env("SARVAM_TTS_SPEAKER") or "chaitra_kn_conversation",
         sarvam_tts_per_finding=parse_bool_env(os.getenv("SARVAM_TTS_PER_FINDING"), default=False),
         supabase_url=_clean_env("SUPABASE_URL"),
         supabase_service_role_key=_clean_env("SUPABASE_SERVICE_ROLE_KEY"),
