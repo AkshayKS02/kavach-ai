@@ -4,15 +4,28 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import logging
+import secrets
 from typing import Literal, Optional
 import uuid
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
+from app.auth import (
+    MIN_DEVICE_TOKEN_PEPPER_BYTES,
+    AuthContext,
+    derive_media_signing_secret,
+    extract_bearer_token,
+    generate_device_id,
+    generate_device_token,
+    hash_device_token,
+    verify_local_media_signature,
+    verify_token_hash,
+)
 from app.config import Settings, load_settings
 from app.db import (
+    DeviceConflictError,
     LocalScanStore,
     PreparedBlob,
     ScanStore,
@@ -30,6 +43,7 @@ from app.rules.quote_rules import evaluate_supplier_quote
 from app.schemas import (
     BusinessProfile,
     CostBreakdown,
+    DeviceCredentialsResponse,
     DocType,
     Finding,
     FindingCategory,
@@ -123,8 +137,112 @@ def _build_audio_summary_text(
 
 def _get_store(app: FastAPI) -> ScanStore:
     if app.state.store is None:
-        app.state.store = create_store(app.state.settings)
+        app.state.store = create_store(
+            app.state.settings,
+            media_signing_secret=app.state.media_signing_secret,
+        )
     return app.state.store
+
+
+def _get_token_pepper(app: FastAPI) -> str:
+    cfg: Settings = app.state.settings
+    if cfg.device_token_pepper:
+        if (
+            not cfg.mock_ai
+            and len(cfg.device_token_pepper.encode("utf-8")) < MIN_DEVICE_TOKEN_PEPPER_BYTES
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="Device authentication is not configured.",
+            )
+        return cfg.device_token_pepper
+    if cfg.mock_ai:
+        return app.state.ephemeral_pepper
+    raise HTTPException(
+        status_code=503,
+        detail="Device authentication is not configured.",
+    )
+
+
+def _unauthorized(detail: str = "Invalid or missing device credentials.") -> HTTPException:
+    return HTTPException(
+        status_code=401,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _authenticate_bearer_if_present(request: Request) -> Optional[AuthContext]:
+    """Authenticate Authorization: Bearer token when header is present.
+
+    Always rejects malformed, unknown, or revoked tokens with 401 — never falls
+    back to legacy device_id when an Authorization header is supplied.
+    """
+    header_present, token = extract_bearer_token(request.headers.get("authorization"))
+    if not header_present:
+        return None
+    if not token:
+        raise _unauthorized("Malformed bearer token.")
+
+    pepper = _get_token_pepper(request.app)
+    token_hash = hash_device_token(token, pepper)
+    store = _get_store(request.app)
+    try:
+        device = store.get_device_by_token_hash(token_hash)
+    except StorageError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if device is None or not verify_token_hash(token_hash, device.token_hash):
+        raise _unauthorized("Invalid device credentials.")
+    if device.revoked_at is not None:
+        raise _unauthorized("Device token has been revoked.")
+    return AuthContext(device_id=device.device_id, token_hash=token_hash)
+
+
+def _require_authenticated_device(request: Request) -> AuthContext:
+    """FastAPI dependency requiring a valid, non-revoked bearer token."""
+    auth = _authenticate_bearer_if_present(request)
+    if auth is None:
+        raise _unauthorized("Missing bearer token.")
+    return auth
+
+
+def _requires_strict_auth(settings: Settings) -> bool:
+    return settings.auth_require_device_token or not settings.allow_legacy_device_id
+
+
+def _require_optional_device_for_legibility(request: Request) -> Optional[AuthContext]:
+    """Enforce bearer auth on /api/legibility in strict mode; allow anonymous in legacy/dev mode."""
+    auth = _authenticate_bearer_if_present(request)
+    if auth is None and _requires_strict_auth(request.app.state.settings):
+        raise _unauthorized("Missing bearer token.")
+    return auth
+
+
+def _resolve_device_id(request: Request, legacy_device_id: Optional[str]) -> str:
+    """Derive effective device ownership from verified bearer token (or legacy mode if enabled)."""
+    auth = _authenticate_bearer_if_present(request)
+    cfg: Settings = request.app.state.settings
+
+    if auth is not None:
+        if legacy_device_id is not None and legacy_device_id.strip():
+            # Reject spoofed device_id mismatches explicitly.
+            if legacy_device_id.strip() != auth.device_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Supplied device_id does not match authenticated device.",
+                )
+        return auth.device_id
+
+    if _requires_strict_auth(cfg):
+        raise _unauthorized("Missing bearer token.")
+
+    if legacy_device_id is None:
+        raise HTTPException(status_code=400, detail="Missing device_id.")
+    try:
+        return validate_device_id(legacy_device_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def create_app(
@@ -141,6 +259,24 @@ def create_app(
     )
     app.state.settings = cfg
     app.state.store = store
+    # Ephemeral fallbacks are used only for offline/mock testing when env secrets are unset.
+    app.state.ephemeral_pepper = secrets.token_urlsafe(32)
+    if cfg.mock_ai and not cfg.device_token_pepper:
+        logger.warning(
+            "DEVICE_TOKEN_PEPPER unset in MOCK_AI mode; using ephemeral per-startup pepper."
+        )
+    if cfg.local_media_signing_secret:
+        app.state.media_signing_secret = cfg.local_media_signing_secret
+    elif cfg.device_token_pepper and (
+        cfg.mock_ai or len(cfg.device_token_pepper.encode("utf-8")) >= MIN_DEVICE_TOKEN_PEPPER_BYTES
+    ):
+        # Domain-separate media URL signing from valid bearer-token pepper (F-1).
+        app.state.media_signing_secret = derive_media_signing_secret(cfg.device_token_pepper)
+    elif cfg.mock_ai:
+        app.state.media_signing_secret = secrets.token_urlsafe(32)
+    else:
+        # Fail closed in live mode when both explicit media secret and valid >=32B pepper are absent.
+        app.state.media_signing_secret = None
 
     app.add_middleware(
         CORSMiddleware,
@@ -178,10 +314,69 @@ def create_app(
             "storage_backend": backend_name,
         }
 
+    @app.post(
+        "/api/devices/register",
+        response_model=DeviceCredentialsResponse,
+        status_code=201,
+    )
+    def register_device(request: Request) -> DeviceCredentialsResponse:
+        pepper = _get_token_pepper(request.app)
+        store = _get_store(request.app)
+        last_conflict: Optional[Exception] = None
+        for _ in range(2):
+            device_id = generate_device_id()
+            raw_token = generate_device_token()
+            token_hash = hash_device_token(raw_token, pepper)
+            try:
+                store.register_device(device_id, token_hash)
+                return DeviceCredentialsResponse(
+                    device_id=device_id,
+                    device_token=raw_token,
+                )
+            except DeviceConflictError as exc:
+                last_conflict = exc
+            except StorageError as exc:
+                raise HTTPException(status_code=500, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=409,
+            detail="Could not register unique device identity.",
+        ) from last_conflict
+
+    @app.post(
+        "/api/devices/rotate",
+        response_model=DeviceCredentialsResponse,
+    )
+    def rotate_device_token(
+        request: Request,
+        auth: AuthContext = Depends(_require_authenticated_device),
+    ) -> DeviceCredentialsResponse:
+        pepper = _get_token_pepper(request.app)
+        store = _get_store(request.app)
+        new_raw_token = generate_device_token()
+        new_hash = hash_device_token(new_raw_token, pepper)
+        try:
+            store.rotate_device_token(
+                device_id=auth.device_id,
+                expected_token_hash=auth.token_hash,
+                new_token_hash=new_hash,
+            )
+        except DeviceConflictError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="Device token rotation conflict; retry with current credentials.",
+            ) from exc
+        except StorageError as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        return DeviceCredentialsResponse(
+            device_id=auth.device_id,
+            device_token=new_raw_token,
+        )
+
     @app.post("/api/legibility", response_model=LegibilityResponse)
     async def check_page_legibility(
         file: UploadFile = File(...),
         page_number: int = Form(default=1, ge=1),
+        _auth: Optional[AuthContext] = Depends(_require_optional_device_for_legibility),
     ) -> LegibilityResponse:
         raw_bytes = await _read_upload_limited(file, max_bytes=MAX_IMAGE_BYTES)
         try:
@@ -192,7 +387,7 @@ def create_app(
     @app.post("/api/scan", response_model=ScanReport)
     async def scan_document(
         request: Request,
-        device_id: str = Form(...),
+        device_id: Optional[str] = Form(default=None),
         doc_type: DocType = Form(...),
         business_profile: BusinessProfile = Form(...),
         language: Literal["en", "kn"] = Form(default="kn"),
@@ -201,11 +396,7 @@ def create_app(
     ) -> ScanReport:
         _ = language  # Accepted per contract; responses always include bilingual EN + KN copy.
         active_settings: Settings = app.state.settings
-
-        try:
-            clean_device_id = validate_device_id(device_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        clean_device_id = _resolve_device_id(request, device_id)
 
         uploads = [*(files_bracket or []), *(files or [])]
         if not uploads:
@@ -336,11 +527,11 @@ def create_app(
         return ScanReport.model_validate(saved_report.model_dump())
 
     @app.get("/api/scans", response_model=list[ScanSummary])
-    def list_device_scans(device_id: str = Query(..., min_length=1)) -> list[ScanSummary]:
-        try:
-            clean_device_id = validate_device_id(device_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    def list_device_scans(
+        request: Request,
+        device_id: Optional[str] = Query(default=None),
+    ) -> list[ScanSummary]:
+        clean_device_id = _resolve_device_id(request, device_id)
 
         active_store = _get_store(app)
         try:
@@ -352,12 +543,9 @@ def create_app(
     def get_scan_report(
         request: Request,
         scan_id: str,
-        device_id: str = Query(..., min_length=1),
+        device_id: Optional[str] = Query(default=None),
     ) -> ScanReport:
-        try:
-            clean_device_id = validate_device_id(device_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        clean_device_id = _resolve_device_id(request, device_id)
 
         base_url = str(request.base_url).rstrip("/")
         active_store = _get_store(app)
@@ -372,24 +560,45 @@ def create_app(
 
     @app.get("/api/media/{bucket}/{owner_device_id}/{scan_id}/{filename}")
     def get_local_media(
+        request: Request,
         bucket: str,
         owner_device_id: str,
         scan_id: str,
         filename: str,
-        device_id: str = Query(..., min_length=1),
+        exp: Optional[int] = Query(default=None),
+        sig: Optional[str] = Query(default=None),
     ) -> FileResponse:
-        try:
-            clean_device_id = validate_device_id(device_id)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
         active_store = _get_store(app)
         if not isinstance(active_store, LocalScanStore):
             raise HTTPException(status_code=404, detail="Media not found.")
-        if owner_device_id != clean_device_id:
-            raise HTTPException(status_code=404, detail="Media not found.")
 
-        media_path = active_store.resolve_media_path(bucket, clean_device_id, scan_id, filename)
+        if exp is not None or sig is not None:
+            media_secret = app.state.media_signing_secret
+            if not media_secret:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Media signing is not configured.",
+                )
+            if exp is None or not sig or not verify_local_media_signature(
+                bucket=bucket,
+                owner_device_id=owner_device_id,
+                scan_id=scan_id,
+                filename=filename,
+                exp=exp,
+                sig=sig,
+                secret=media_secret,
+            ):
+                raise HTTPException(status_code=403, detail="Invalid or expired media signature.")
+            authorized_device_id = owner_device_id
+        else:
+            auth = _authenticate_bearer_if_present(request)
+            if auth is None:
+                raise _unauthorized("Missing media signature or bearer token.")
+            if auth.device_id != owner_device_id:
+                raise HTTPException(status_code=404, detail="Media not found.")
+            authorized_device_id = auth.device_id
+
+        media_path = active_store.resolve_media_path(bucket, authorized_device_id, scan_id, filename)
         if media_path is None:
             raise HTTPException(status_code=404, detail="Media not found.")
 

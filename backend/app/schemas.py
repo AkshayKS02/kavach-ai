@@ -174,6 +174,16 @@ class ScanReport(BaseModel):
     findings: list[Finding] = Field(default_factory=list)
 
 
+class DeviceCredentialsResponse(BaseModel):
+    """Issued once on device registration or token rotation (never stored raw server-side)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str
+    device_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+
+
 class ScanSummary(BaseModel):
     """Locked summary contract returned by GET /api/scans?device_id=<id>."""
 

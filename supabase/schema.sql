@@ -87,6 +87,37 @@ create policy "scans_deny_direct_delete"
     using (false);
 
 -- =============================================================================
+-- Anonymous Device Bearer-Token Credentials (Closed Beta Phase 1A — DRAFT)
+-- =============================================================================
+-- Stores HMAC-SHA256 token hashes ONLY (never raw bearer tokens).
+-- Uses text device_id to match existing public.scans.device_id without breaking
+-- legacy/synthetic records. Hard FK from scans -> devices is intentionally
+-- deferred until any pre-existing synthetic rows are archived or linked.
+
+create table if not exists public.devices (
+    device_id text primary key check (char_length(trim(device_id)) > 0),
+    token_hash text not null unique,
+    created_at timestamptz not null default timezone('utc', now()),
+    last_seen_at timestamptz not null default timezone('utc', now()),
+    rotated_at timestamptz,
+    revoked_at timestamptz,
+    -- Nullable future linkage for optional Supabase Auth migration
+    user_id uuid null
+);
+
+revoke all on table public.devices from anon, authenticated;
+grant select, insert, update, delete on table public.devices to service_role;
+
+alter table public.devices enable row level security;
+
+drop policy if exists "devices_deny_direct_all" on public.devices;
+create policy "devices_deny_direct_all"
+    on public.devices
+    for all
+    using (false)
+    with check (false);
+
+-- =============================================================================
 -- Supabase Storage Bucket Setup Notes
 -- =============================================================================
 -- Create two PRIVATE buckets in Supabase Storage (Dashboard -> Storage) or via SQL:

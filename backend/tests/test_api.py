@@ -236,9 +236,11 @@ def test_scan_shop_lease_end_to_end_and_media_access(
             assert wav_file.getnchannels() == 1
             assert wav_file.getnframes() > 0
 
-        # Cross-device media read must be rejected with 404.
-        cross_wav_path = wav_path.replace("device_id=device-alpha", "device_id=device-beta")
-        assert client.get(cross_wav_path).status_code == 404
+        # Signed media URL must reject owner path swap or missing signature.
+        cross_wav_path = wav_path.replace("/device-alpha/", "/device-beta/")
+        assert client.get(cross_wav_path).status_code == 403
+        unsigned_wav_path = wav_path.split("?", 1)[0]
+        assert client.get(unsigned_wav_path).status_code == 401
 
         # Image URL resolves properly.
         img_path = report.image_urls[0].replace("http://testserver", "")
@@ -263,7 +265,7 @@ def test_scan_shop_lease_end_to_end_and_media_access(
         assert detail_res.status_code == 200
         assert ScanReport.model_validate(detail_res.json()).id == report.id
 
-        # Cross-device & unknown ID reads return 404; missing device_id returns 422.
+        # Cross-device & unknown ID reads return 404; missing device_id returns 400 in legacy mode.
         assert (
             client.get(f"/api/scans/{report.id}", params={"device_id": "device-beta"}).status_code
             == 404
@@ -272,7 +274,7 @@ def test_scan_shop_lease_end_to_end_and_media_access(
             client.get("/api/scans/non-existent-id", params={"device_id": "device-alpha"}).status_code
             == 404
         )
-        assert client.get(f"/api/scans/{report.id}").status_code == 422
+        assert client.get(f"/api/scans/{report.id}").status_code == 400
 
 
 def test_scan_supplier_quote_net90_ca_review_and_files_alias(

@@ -73,7 +73,11 @@ class Settings:
     sarvam_tts_per_finding: bool = False
     supabase_url: Optional[str] = None
     supabase_service_role_key: Optional[str] = None
-    storage_signed_url_ttl_seconds: int = 3600
+    storage_signed_url_ttl_seconds: int = 1800
+    device_token_pepper: Optional[str] = None
+    auth_require_device_token: bool = False
+    allow_legacy_device_id: bool = True
+    local_media_signing_secret: Optional[str] = None
     allowed_origins: list[str] = field(default_factory=lambda: list(_DEFAULT_ALLOWED_ORIGINS))
     deposit_opportunity_cost_rate: float = DEFAULT_OPPORTUNITY_COST_ANNUAL_RATE
     local_db_path: Path = _BACKEND_DIR / ".local" / "kavach.db"
@@ -128,8 +132,18 @@ def load_settings() -> Settings:
         supabase_service_role_key=_clean_env("SUPABASE_SERVICE_ROLE_KEY"),
         storage_signed_url_ttl_seconds=_parse_positive_int(
             os.getenv("STORAGE_SIGNED_URL_TTL_SECONDS"),
-            default=3600,
+            default=1800,
         ),
+        device_token_pepper=_clean_env("DEVICE_TOKEN_PEPPER"),
+        auth_require_device_token=parse_bool_env(
+            os.getenv("AUTH_REQUIRE_DEVICE_TOKEN"),
+            default=False,
+        ),
+        allow_legacy_device_id=parse_bool_env(
+            os.getenv("ALLOW_LEGACY_DEVICE_ID"),
+            default=True,
+        ),
+        local_media_signing_secret=_clean_env("LOCAL_MEDIA_SIGNING_SECRET"),
         allowed_origins=_parse_origins(os.getenv("ALLOWED_ORIGINS")),
         deposit_opportunity_cost_rate=_parse_rate(
             os.getenv("DEPOSIT_OPPORTUNITY_COST_RATE"),

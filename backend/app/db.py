@@ -18,14 +18,15 @@ import json
 import logging
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import threading
 from typing import Any, Optional, Protocol
-from urllib.parse import quote
 import uuid
 
 from PIL import Image, ImageOps
 
+from app.auth import DeviceRecord, build_local_media_signature
 from app.config import Settings
 from app.schemas import (
     BusinessProfile,
@@ -56,6 +57,10 @@ _ALLOWED_IMAGE_FORMATS = {
 
 class StorageError(RuntimeError):
     """Raised when media compression, upload, or persistence fails."""
+
+
+class DeviceConflictError(StorageError):
+    """Raised on duplicate device registration or concurrent token-rotation conflict."""
 
 
 @dataclass(frozen=True)
@@ -196,6 +201,19 @@ class ScanStore(Protocol):
         base_url: Optional[str] = None,
     ) -> Optional[ScanReport]: ...
 
+    def register_device(self, device_id: str, token_hash: str) -> DeviceRecord: ...
+
+    def get_device_by_token_hash(self, token_hash: str) -> Optional[DeviceRecord]: ...
+
+    def rotate_device_token(
+        self,
+        device_id: str,
+        expected_token_hash: str,
+        new_token_hash: str,
+    ) -> DeviceRecord: ...
+
+    def revoke_device(self, device_id: str) -> bool: ...
+
 
 def _prepare_storage_keys(
     report: ScanReport,
@@ -237,10 +255,19 @@ class LocalScanStore:
 
     backend_name = "local"
 
-    def __init__(self, db_path: Path, storage_dir: Path, public_base_url: Optional[str] = None):
+    def __init__(
+        self,
+        db_path: Path,
+        storage_dir: Path,
+        public_base_url: Optional[str] = None,
+        signed_url_ttl_seconds: int = 1800,
+        media_signing_secret: Optional[str] = None,
+    ):
         self.db_path = Path(db_path)
         self.storage_dir = Path(storage_dir).resolve()
         self.public_base_url = public_base_url.rstrip("/") if public_base_url else None
+        self._signed_url_ttl = max(1, int(signed_url_ttl_seconds))
+        self._media_signing_secret = media_signing_secret or secrets.token_urlsafe(32)
         self._lock = threading.Lock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
@@ -281,6 +308,19 @@ class LocalScanStore:
                     on scans (device_id, created_at desc)
                 """
             )
+            conn.execute(
+                """
+                create table if not exists devices (
+                    device_id text primary key,
+                    token_hash text not null unique,
+                    created_at text not null,
+                    last_seen_at text not null,
+                    rotated_at text,
+                    revoked_at text,
+                    user_id text
+                )
+                """
+            )
             conn.commit()
 
     def _media_url(
@@ -290,9 +330,15 @@ class LocalScanStore:
         device_id: str,
         base_url: Optional[str],
     ) -> str:
+        _ = device_id
         prefix = (self.public_base_url or (base_url.rstrip("/") if base_url else "")).rstrip("/")
-        encoded_device = quote(device_id, safe="")
-        path = f"/api/media/{bucket}/{key}?device_id={encoded_device}"
+        exp, sig = build_local_media_signature(
+            bucket=bucket,
+            key=key,
+            ttl_seconds=self._signed_url_ttl,
+            secret=self._media_signing_secret,
+        )
+        path = f"/api/media/{bucket}/{key}?exp={exp}&sig={sig}"
         return f"{prefix}{path}" if prefix else path
 
     def _write_blob(self, bucket: str, key: str, blob: PreparedBlob) -> Path:
@@ -542,6 +588,102 @@ class LocalScanStore:
             findings=resolved_findings,
         )
 
+    def _row_to_device(self, row: sqlite3.Row) -> DeviceRecord:
+        return DeviceRecord(
+            device_id=row["device_id"],
+            token_hash=row["token_hash"],
+            created_at=_parse_dt(row["created_at"]),
+            last_seen_at=_parse_dt(row["last_seen_at"]),
+            rotated_at=_parse_dt(row["rotated_at"]) if row["rotated_at"] else None,
+            revoked_at=_parse_dt(row["revoked_at"]) if row["revoked_at"] else None,
+            user_id=row["user_id"],
+        )
+
+    def register_device(self, device_id: str, token_hash: str) -> DeviceRecord:
+        clean_device = validate_device_id(device_id)
+        now_dt = datetime.now(timezone.utc)
+        now_iso = _utc_iso(now_dt)
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                conn.execute(
+                    """
+                    insert into devices (
+                        device_id, token_hash, created_at, last_seen_at,
+                        rotated_at, revoked_at, user_id
+                    ) values (?, ?, ?, ?, null, null, null)
+                    """,
+                    (clean_device, token_hash, now_iso, now_iso),
+                )
+                conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise DeviceConflictError("Device ID or token already exists") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Failed to register device") from exc
+        return DeviceRecord(
+            device_id=clean_device,
+            token_hash=token_hash,
+            created_at=now_dt,
+            last_seen_at=now_dt,
+        )
+
+    def get_device_by_token_hash(self, token_hash: str) -> Optional[DeviceRecord]:
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "select * from devices where token_hash = ? limit 1",
+                (token_hash,),
+            ).fetchone()
+        return self._row_to_device(row) if row is not None else None
+
+    def rotate_device_token(
+        self,
+        device_id: str,
+        expected_token_hash: str,
+        new_token_hash: str,
+    ) -> DeviceRecord:
+        clean_device = validate_device_id(device_id)
+        now_iso = _utc_iso(datetime.now(timezone.utc))
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                cur = conn.execute(
+                    """
+                    update devices
+                    set token_hash = ?, rotated_at = ?, last_seen_at = ?
+                    where device_id = ? and token_hash = ? and revoked_at is null
+                    """,
+                    (new_token_hash, now_iso, now_iso, clean_device, expected_token_hash),
+                )
+                if cur.rowcount != 1:
+                    raise DeviceConflictError("Device token rotation conflict or device revoked")
+                row = conn.execute(
+                    "select * from devices where device_id = ? limit 1",
+                    (clean_device,),
+                ).fetchone()
+                conn.commit()
+        except DeviceConflictError:
+            raise
+        except sqlite3.IntegrityError as exc:
+            raise DeviceConflictError("New device token conflicts with existing record") from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Failed to rotate device token") from exc
+        if row is None:
+            raise DeviceConflictError("Device not found after rotation")
+        return self._row_to_device(row)
+
+    def revoke_device(self, device_id: str) -> bool:
+        clean_device = validate_device_id(device_id)
+        now_iso = _utc_iso(datetime.now(timezone.utc))
+        with self._lock, closing(self._connect()) as conn:
+            cur = conn.execute(
+                """
+                update devices
+                set revoked_at = ?
+                where device_id = ? and revoked_at is null
+                """,
+                (now_iso, clean_device),
+            )
+            conn.commit()
+            return cur.rowcount == 1
+
 
 class SupabaseScanStore:
     """Supabase Postgres + private Storage client using service role key."""
@@ -778,8 +920,113 @@ class SupabaseScanStore:
             findings=resolved_findings,
         )
 
+    def _dict_to_device(self, row: dict[str, Any]) -> DeviceRecord:
+        return DeviceRecord(
+            device_id=row["device_id"],
+            token_hash=row["token_hash"],
+            created_at=_parse_dt(row["created_at"]),
+            last_seen_at=_parse_dt(row["last_seen_at"]),
+            rotated_at=_parse_dt(row["rotated_at"]) if row.get("rotated_at") else None,
+            revoked_at=_parse_dt(row["revoked_at"]) if row.get("revoked_at") else None,
+            user_id=row.get("user_id"),
+        )
 
-def create_store(settings: Settings) -> ScanStore:
+    def register_device(self, device_id: str, token_hash: str) -> DeviceRecord:
+        clean_device = validate_device_id(device_id)
+        now_dt = datetime.now(timezone.utc)
+        now_iso = _utc_iso(now_dt)
+        row = {
+            "device_id": clean_device,
+            "token_hash": token_hash,
+            "created_at": now_iso,
+            "last_seen_at": now_iso,
+            "rotated_at": None,
+            "revoked_at": None,
+            "user_id": None,
+        }
+        try:
+            self._client.table("devices").insert(row).execute()
+        except Exception as exc:  # noqa: BLE001 — sanitize external SDK errors
+            err_text = str(exc).lower()
+            if "duplicate" in err_text or "unique" in err_text or "23505" in err_text:
+                raise DeviceConflictError("Device ID or token already exists") from exc
+            logger.error("Supabase register_device failed: %s", type(exc).__name__)
+            raise StorageError("Failed to register device") from exc
+        return DeviceRecord(
+            device_id=clean_device,
+            token_hash=token_hash,
+            created_at=now_dt,
+            last_seen_at=now_dt,
+        )
+
+    def get_device_by_token_hash(self, token_hash: str) -> Optional[DeviceRecord]:
+        try:
+            response = (
+                self._client.table("devices")
+                .select("*")
+                .eq("token_hash", token_hash)
+                .limit(1)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase get_device_by_token_hash failed: %s", type(exc).__name__)
+            raise StorageError("Failed to fetch device") from exc
+        return self._dict_to_device(rows[0]) if rows else None
+
+    def rotate_device_token(
+        self,
+        device_id: str,
+        expected_token_hash: str,
+        new_token_hash: str,
+    ) -> DeviceRecord:
+        clean_device = validate_device_id(device_id)
+        now_iso = _utc_iso(datetime.now(timezone.utc))
+        try:
+            # Atomic compare-and-swap on device_id + current token_hash + unrevoked status.
+            response = (
+                self._client.table("devices")
+                .update(
+                    {
+                        "token_hash": new_token_hash,
+                        "rotated_at": now_iso,
+                        "last_seen_at": now_iso,
+                    }
+                )
+                .eq("device_id", clean_device)
+                .eq("token_hash", expected_token_hash)
+                .is_("revoked_at", "null")
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            err_text = str(exc).lower()
+            if "duplicate" in err_text or "unique" in err_text or "23505" in err_text:
+                raise DeviceConflictError("New device token conflicts with existing record") from exc
+            logger.error("Supabase rotate_device_token failed: %s", type(exc).__name__)
+            raise StorageError("Failed to rotate device token") from exc
+        if not rows:
+            raise DeviceConflictError("Device token rotation conflict or device revoked")
+        return self._dict_to_device(rows[0])
+
+    def revoke_device(self, device_id: str) -> bool:
+        clean_device = validate_device_id(device_id)
+        now_iso = _utc_iso(datetime.now(timezone.utc))
+        try:
+            response = (
+                self._client.table("devices")
+                .update({"revoked_at": now_iso})
+                .eq("device_id", clean_device)
+                .is_("revoked_at", "null")
+                .execute()
+            )
+            return bool(response.data)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase revoke_device failed: %s", type(exc).__name__)
+            raise StorageError("Failed to revoke device") from exc
+
+
+def create_store(settings: Settings, media_signing_secret: Optional[str] = None) -> ScanStore:
     """Create Supabase store when configured, otherwise SQLite + local-disk fallback."""
     if settings.has_supabase_config:
         return SupabaseScanStore(settings)
@@ -787,4 +1034,6 @@ def create_store(settings: Settings) -> ScanStore:
         db_path=settings.local_db_path,
         storage_dir=settings.local_storage_dir,
         public_base_url=settings.public_base_url,
+        signed_url_ttl_seconds=settings.storage_signed_url_ttl_seconds,
+        media_signing_secret=media_signing_secret or settings.local_media_signing_secret,
     )
