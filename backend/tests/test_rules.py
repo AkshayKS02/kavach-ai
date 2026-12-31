@@ -345,8 +345,9 @@ def test_lease_all_traps_and_omissions_detected() -> None:
     refund = next(f for f in findings if f.id == "lease-missing-deposit-refund-timeline")
     assert refund.category == FindingCategory.MISSING_CLAUSE
     assert refund.is_omission is True
-    assert refund.page_number == 2
-    assert refund.bbox == [310, 120, 420, 880]
+    assert refund.page_number is None
+    assert refund.verbatim_quote is None
+    assert refund.bbox is None
 
     hw = next(f for f in findings if f.id == "lease-handwritten-override")
     assert hw.category == FindingCategory.NEGOTIATE

@@ -17,6 +17,12 @@ from typing import Literal, Optional
 
 from app.rules.cashflow import calculate_quote_cashflow
 from app.rules.formatting import format_inr
+from app.rules.localization import (
+    activity_label,
+    format_field_list,
+    profile_label,
+    tier_label,
+)
 from app.rules.models import (
     CounterpartyRole,
     EnterpriseActivity,
@@ -53,25 +59,30 @@ def _span_fields(
 def _classify_supplier_eligibility(
     extraction: SupplierQuoteExtraction,
     business_profile: BusinessProfile,
-) -> tuple[EligibilityStatus, str]:
+) -> tuple[EligibilityStatus, str, str]:
     """Classify whether the supplier side qualifies for MSMED Sec 15 / Sec 37(2)(g).
 
     Strictly separates buyer vs. supplier roles so a buyer's `business_profile`
     cannot mistakenly qualify or disqualify an unrelated supplier.
+    Returns `(status, reason_en, reason_kn)` with plain-language localized text.
     """
     if extraction.user_role == CounterpartyRole.UNKNOWN:
         return (
             "needs_review",
             "counterparty role (buyer vs. supplier) is unclear from the document",
+            "ದಾಖಲೆಯಿಂದ ಖರೀದಿದಾರರು ಮತ್ತು ಪೂರೈಕೆದಾರರಲ್ಲಿ ನಿಮ್ಮ ಪಾತ್ರ ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ",
         )
 
     if extraction.supplier_activity_type == EnterpriseActivity.PURE_TRADER:
         return (
             "non_qualifying",
             "supplier is classified as a pure wholesale/retail trader",
+            "ಪೂರೈಕೆದಾರರು ಕೇವಲ ಸಗಟು/ಚಿಲ್ಲರೆ ವ್ಯಾಪಾರಿಯಾಗಿದ್ದಾರೆ",
         )
 
     if extraction.user_role == CounterpartyRole.SUPPLIER:
+        prof_en = profile_label(business_profile.value, lang="en")
+        prof_kn = profile_label(business_profile.value, lang="kn")
         # User states they are the supplier; exclude medium & unregistered profiles.
         if business_profile in (
             BusinessProfile.UDYAM_MEDIUM,
@@ -79,17 +90,20 @@ def _classify_supplier_eligibility(
         ):
             return (
                 "non_qualifying",
-                f"supplier profile '{business_profile.value}' is not a qualifying micro/small unit",
+                f"supplier profile ({prof_en}) is not a qualifying Micro or Small unit",
+                f"ಪೂರೈಕೆದಾರರ ವರ್ಗ ({prof_kn}) ಅರ್ಹ ಸೂಕ್ಷ್ಮ ಅಥವಾ ಸಣ್ಣ ಉದ್ಯಮವಲ್ಲ",
             )
         if extraction.supplier_udyam_registered is False:
             return (
                 "needs_review",
-                "supplier profile conflicts with unregistered status extracted from document",
+                "selected supplier profile conflicts with unregistered status extracted from the document",
+                "ಆಯ್ಕೆಮಾಡಿದ ಪೂರೈಕೆದಾರರ ವರ್ಗವು ದಾಖಲೆಯ ನೋಂದಣಿಯಾಗದ ಸ್ಥಿತಿಗೆ ಹೊಂದಿಕೆಯಾಗುತ್ತಿಲ್ಲ",
             )
         if extraction.supplier_udyam_registered is None:
             return (
                 "needs_review",
                 "supplier Udyam registration is not confirmed from this document",
+                "ಈ ದಾಖಲೆಯಿಂದ ಪೂರೈಕೆದಾರರ ಉದ್ಯಮ್ ನೋಂದಣಿ ದೃಢಪಟ್ಟಿಲ್ಲ",
             )
         if extraction.supplier_enterprise_tier in (
             EnterpriseTier.MEDIUM,
@@ -97,7 +111,8 @@ def _classify_supplier_eligibility(
         ):
             return (
                 "needs_review",
-                "supplier profile conflicts with tier extracted from document",
+                "selected supplier profile conflicts with enterprise tier extracted from the document",
+                "ಆಯ್ಕೆಮಾಡಿದ ಪೂರೈಕೆದಾರರ ವರ್ಗವು ದಾಖಲೆಯಲ್ಲಿನ ಉದ್ಯಮ ಮಟ್ಟಕ್ಕೆ ಹೊಂದಿಕೆಯಾಗುತ್ತಿಲ್ಲ",
             )
         if (
             business_profile == BusinessProfile.UDYAM_MICRO
@@ -106,24 +121,29 @@ def _classify_supplier_eligibility(
             business_profile == BusinessProfile.UDYAM_SMALL
             and extraction.supplier_enterprise_tier == EnterpriseTier.MICRO
         ):
+            ext_tier_en = tier_label(extraction.supplier_enterprise_tier.value, lang="en")
+            ext_tier_kn = tier_label(extraction.supplier_enterprise_tier.value, lang="kn")
             return (
                 "needs_review",
-                f"selected profile '{business_profile.value}' conflicts with extracted tier "
-                f"'{extraction.supplier_enterprise_tier.value}'",
+                f"selected profile ({prof_en}) conflicts with extracted {ext_tier_en} tier",
+                f"ಆಯ್ಕೆಮಾಡಿದ ವರ್ಗ ({prof_kn}) ದಾಖಲೆಯಲ್ಲಿನ {ext_tier_kn} ಮಟ್ಟಕ್ಕೆ ಹೊಂದಿಕೆಯಾಗುತ್ತಿಲ್ಲ",
             )
         if extraction.supplier_activity_type in (
             EnterpriseActivity.MANUFACTURER,
             EnterpriseActivity.SERVICE_PROVIDER,
         ):
+            act_en = activity_label(extraction.supplier_activity_type.value, lang="en")
+            act_kn = activity_label(extraction.supplier_activity_type.value, lang="kn")
             return (
                 "qualifying",
-                f"confirmed {business_profile.value} supplier engaged in "
-                f"{extraction.supplier_activity_type.value}",
+                f"confirmed {prof_en} supplier operating as a {act_en}",
+                f"ದೃಢಪಟ್ಟ {prof_kn} {act_kn} ಪೂರೈಕೆದಾರರು",
             )
         return (
             "needs_review",
             "supplier manufacturing/service classification is missing or unconfirmed "
             "(pure traders do not qualify)",
+            "ಪೂರೈಕೆದಾರರ ಉತ್ಪಾದನೆ/ಸೇವಾ ವರ್ಗ ದೃಢಪಟ್ಟಿಲ್ಲ (ಕೇವಲ ವ್ಯಾಪಾರಿಗಳು ಅರ್ಹರಲ್ಲ)",
         )
 
     # Normal case: user_role == BUYER. Use ONLY supplier metadata — never user's business_profile.
@@ -133,50 +153,65 @@ def _classify_supplier_eligibility(
     ):
         return (
             "needs_review",
-            "document shows conflicting Udyam registration (registered=true but tier=unregistered)",
+            "document shows conflicting Udyam registration (registered but listed as unregistered)",
+            "ದಾಖಲೆಯಲ್ಲಿ ಪರಸ್ಪರ ವಿರುದ್ಧವಾದ ಉದ್ಯಮ್ ನೋಂದಣಿ ಮಾಹಿತಿ ಇದೆ (ನೋಂದಾಯಿತ ಆದರೆ ನೋಂದಣಿಯಾಗದ ವರ್ಗ)",
         )
     if (
         extraction.supplier_udyam_registered is False
         and extraction.supplier_enterprise_tier in (EnterpriseTier.MICRO, EnterpriseTier.SMALL)
     ):
+        ext_tier_en = tier_label(extraction.supplier_enterprise_tier.value, lang="en")
+        ext_tier_kn = tier_label(extraction.supplier_enterprise_tier.value, lang="kn")
         return (
             "needs_review",
-            "document shows conflicting Udyam registration "
-            f"(registered=false but tier={extraction.supplier_enterprise_tier.value})",
+            f"document shows conflicting Udyam registration (not registered but listed as {ext_tier_en})",
+            f"ದಾಖಲೆಯಲ್ಲಿ ಪರಸ್ಪರ ವಿರುದ್ಧವಾದ ಉದ್ಯಮ್ ನೋಂದಣಿ ಮಾಹಿತಿ ಇದೆ (ನೋಂದಣಿಯಾಗಿಲ್ಲ ಆದರೆ {ext_tier_kn} ಎಂದು ಉಲ್ಲೇಖಿಸಲಾಗಿದೆ)",
         )
     if extraction.supplier_udyam_registered is False:
         return (
             "non_qualifying",
             "supplier is confirmed as not Udyam-registered",
+            "ಪೂರೈಕೆದಾರರು ಉದ್ಯಮ್ ನೋಂದಣಿ ಹೊಂದಿಲ್ಲ ಎಂದು ದೃಢಪಟ್ಟಿದೆ",
         )
     if extraction.supplier_enterprise_tier in (
         EnterpriseTier.MEDIUM,
         EnterpriseTier.UNREGISTERED,
     ):
+        ext_tier_en = tier_label(extraction.supplier_enterprise_tier.value, lang="en")
+        ext_tier_kn = tier_label(extraction.supplier_enterprise_tier.value, lang="kn")
         return (
             "non_qualifying",
-            f"supplier tier '{extraction.supplier_enterprise_tier.value}' does not qualify "
-            "as a Micro or Small enterprise",
+            f"supplier tier ({ext_tier_en}) does not qualify as a Micro or Small enterprise",
+            f"ಪೂರೈಕೆದಾರರ ಮಟ್ಟ ({ext_tier_kn}) ಸೂಕ್ಷ್ಮ ಅಥವಾ ಸಣ್ಣ ಉದ್ಯಮವಾಗಿ ಅರ್ಹವಲ್ಲ",
         )
 
-    missing_reasons: list[str] = []
+    missing_en: list[str] = []
+    missing_kn: list[str] = []
     if extraction.supplier_udyam_registered is None:
-        missing_reasons.append("supplier Udyam registration")
+        missing_en.append("supplier Udyam registration")
+        missing_kn.append("ಪೂರೈಕೆದಾರರ ಉದ್ಯಮ್ ನೋಂದಣಿ")
     if extraction.supplier_enterprise_tier == EnterpriseTier.UNKNOWN:
-        missing_reasons.append("supplier enterprise tier (Micro/Small vs. Medium)")
+        missing_en.append("supplier enterprise tier (Micro/Small vs. Medium)")
+        missing_kn.append("ಪೂರೈಕೆದಾರರ ಉದ್ಯಮ ಮಟ್ಟ (ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಅಥವಾ ಮಧ್ಯಮ)")
     if extraction.supplier_activity_type == EnterpriseActivity.UNKNOWN:
-        missing_reasons.append("supplier activity (manufacturer/service vs. pure trader)")
+        missing_en.append("supplier activity (manufacturer/service vs. pure trader)")
+        missing_kn.append("ಪೂರೈಕೆದಾರರ ಚಟುವಟಿಕೆ (ಉತ್ಪಾದಕ/ಸೇವೆ ಅಥವಾ ಕೇವಲ ವ್ಯಾಪಾರಿ)")
 
-    if missing_reasons:
+    if missing_en:
         return (
             "needs_review",
-            "cannot verify " + ", ".join(missing_reasons) + " from this document alone",
+            "cannot verify " + ", ".join(missing_en) + " from this document alone",
+            "ಈ ದಾಖಲೆಯಿಂದ ಮಾತ್ರ " + ", ".join(missing_kn) + " ದೃಢಪಡಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ",
         )
 
+    ext_tier_en = tier_label(extraction.supplier_enterprise_tier.value, lang="en")
+    ext_tier_kn = tier_label(extraction.supplier_enterprise_tier.value, lang="kn")
+    act_en = activity_label(extraction.supplier_activity_type.value, lang="en")
+    act_kn = activity_label(extraction.supplier_activity_type.value, lang="kn")
     return (
         "qualifying",
-        f"confirmed Udyam-registered {extraction.supplier_enterprise_tier.value} "
-        f"{extraction.supplier_activity_type.value} supplier",
+        f"confirmed Udyam-registered {ext_tier_en} {act_en} supplier",
+        f"ದೃಢಪಟ್ಟ ಉದ್ಯಮ್ ನೋಂದಾಯಿತ {ext_tier_kn} {act_kn} ಪೂರೈಕೆದಾರರು",
     )
 
 
@@ -193,7 +228,9 @@ def evaluate_supplier_quote(
     cost_breakdown = quote_cashflow.breakdown
     findings: list[Finding] = []
 
-    eligibility, eligibility_reason = _classify_supplier_eligibility(extraction, business_profile)
+    eligibility, eligibility_reason, eligibility_reason_kn = _classify_supplier_eligibility(
+        extraction, business_profile
+    )
 
     # ------------------------------------------------------------------
     # 1. Payment Terms & Statutory Checks (MSMED Sec 15 + IT Act 2025 Sec 37(2)(g))
@@ -215,6 +252,7 @@ def evaluate_supplier_quote(
     page, quote, bbox, hw = _span_fields(extraction, "payment_terms", "payment")
 
     if payment_days is None:
+        # Payment timeline is omitted; never attach an unrelated clause anchor.
         if eligibility == "non_qualifying":
             findings.append(
                 Finding(
@@ -237,13 +275,13 @@ def evaluate_supplier_quote(
                         "from delivery/acceptance)."
                     ),
                     explanation_kn=(
-                        f"ಲಿಖಿತ ಪಾವತಿ ಅವಧಿ ಇಲ್ಲದಿದ್ದರೆ ಮುಂದೆ ಗೊಂದಲವಾಗಬಹುದು ({eligibility_reason}). "
+                        f"ಲಿಖಿತ ಪಾವತಿ ಅವಧಿ ಇಲ್ಲದಿದ್ದರೆ ಮುಂದೆ ಗೊಂದಲವಾಗಬಹುದು ({eligibility_reason_kn}). "
                         "MSMED ಸೆಕ್ಷನ್ 15 ಇಲ್ಲಿ ಅನ್ವಯಿಸುವುದಿಲ್ಲ; ಆದರೂ ಸ್ಪಷ್ಟ 30–45 ದಿನಗಳ ಪಾವತಿ "
                         "ಗಡುವನ್ನು ಲಿಖಿತವಾಗಿ ಸೇರಿಸಿ."
                     ),
-                    page_number=page,
-                    verbatim_quote=quote,
-                    bbox=bbox,
+                    page_number=None,
+                    verbatim_quote=None,
+                    bbox=None,
                     statutory_ref=None,
                     counter_offer_en=(
                         "Sir, before confirming this order, could we clearly write the payment "
@@ -253,7 +291,7 @@ def evaluate_supplier_quote(
                         "ಸರ್, ಆರ್ಡರ್ ದೃಢಪಡಿಸುವ ಮೊದಲು ಪಾವತಿ ಅವಧಿಯನ್ನು (ಸ್ವೀಕಾರದ ನಂತರ 30–45 ದಿನಗಳೊಳಗೆ) "
                         "ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
                     ),
-                    is_handwritten_override=hw,
+                    is_handwritten_override=False,
                     needs_human_review=False,
                 )
             )
@@ -284,9 +322,9 @@ def evaluate_supplier_quote(
                         "ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಉತ್ಪಾದಕ ಅಥವಾ ಸೇವಾ ಪೂರೈಕೆದಾರರಾಗಿದ್ದರೆ MSMED ಸೆಕ್ಷನ್ 15 ರಂತೆ "
                         "15 ದಿನಗಳ ಡಿಫಾಲ್ಟ್ ಅವಧಿ ಅನ್ವಯಿಸಬಹುದು. ಇದನ್ನು ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ."
                     ),
-                    page_number=page,
-                    verbatim_quote=quote,
-                    bbox=bbox,
+                    page_number=None,
+                    verbatim_quote=None,
+                    bbox=None,
                     statutory_ref="MSMED Act, 2006 Sec 15 (15-day unwritten default — verify eligibility)",
                     counter_offer_en=(
                         "Sir, before confirming this order, could we clearly write the payment "
@@ -296,7 +334,7 @@ def evaluate_supplier_quote(
                         "ಸರ್, ಆರ್ಡರ್ ದೃಢಪಡಿಸುವ ಮೊದಲು ಪಾವತಿ ಅವಧಿಯನ್ನು (ಸ್ವೀಕಾರದ ನಂತರ 30–45 ದಿನಗಳೊಳಗೆ) "
                         "ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
                     ),
-                    is_handwritten_override=hw,
+                    is_handwritten_override=False,
                     needs_human_review=(eligibility == "needs_review"),
                 )
             )
@@ -332,7 +370,7 @@ def evaluate_supplier_quote(
                     ),
                     explanation_kn=(
                         f"ನೆಟ್ {payment_days} ದಿನಗಳ ಅವಧಿ MSMED ಕಾಯ್ದೆ 2006 ಸೆಕ್ಷನ್ 15 ರ ಗರಿಷ್ಠ 45 ದಿನಗಳ "
-                        f"ಮಿತಿಯನ್ನು ಮೀರಿದೆ ({eligibility_reason}). ಗಮನಿಸಬೇಕಾದ ಅಪಾಯಗಳು: ಸೆಕ್ಷನ್ 16/23 "
+                        f"ಮಿತಿಯನ್ನು ಮೀರಿದೆ ({eligibility_reason_kn}). ಗಮನಿಸಬೇಕಾದ ಅಪಾಯಗಳು: ಸೆಕ್ಷನ್ 16/23 "
                         "ಅಡಿಯಲ್ಲಿ ಬಡ್ಡಿ ಅಪಾಯ (RBI ದರದ 3 ಪಟ್ಟು, ಕಡಿತಕ್ಕೆ ಅರ್ಹವಲ್ಲ) ಮತ್ತು ಆದಾಯ ತೆರಿಗೆ "
                         "ಕಾಯ್ದೆ 2025 ಸೆಕ್ಷನ್ 37(2)(g) ಅಡಿಯಲ್ಲಿ ಖರೀದಿದಾರರ ವೆಚ್ಚ ಕಡಿತ ಮುಂದೂಡಿಕೆ."
                         f"{trigger_note_kn} ಇದು ವಾಣಿಜ್ಯ ಎಚ್ಚರಿಕೆ ಮಾತ್ರ — ಕಾನೂನು/ತೆರಿಗೆ ಸಲಹೆಯಲ್ಲ."
@@ -380,7 +418,7 @@ def evaluate_supplier_quote(
                         "dispute risk — consider negotiating shorter 30–45 day terms."
                     ),
                     explanation_kn=(
-                        f"ದೃಢಪಟ್ಟ ಮಾಹಿತಿಯ ಪ್ರಕಾರ ({eligibility_reason}) ಈ ಪೂರೈಕೆದಾರರಿಗೆ MSMED "
+                        f"ದೃಢಪಟ್ಟ ಮಾಹಿತಿಯ ಪ್ರಕಾರ ({eligibility_reason_kn}) ಈ ಪೂರೈಕೆದಾರರಿಗೆ MSMED "
                         f"ಸೆಕ್ಷನ್ 15 ಮತ್ತು ಸೆಕ್ಷನ್ 37(2)(g) ಅನ್ವಯಿಸುವುದಿಲ್ಲ. ಆದರೂ ನೆಟ್ {payment_days} "
                         "ದಿನಗಳು ವ್ಯಾಪಾರದ ನಗದು ಹರಿವಿಗೆ ದೀರ್ಘವಾಗಿದೆ; 30–45 ದಿನಗಳಿಗೆ ಮಾತುಕತೆ ಮಾಡಿ."
                     ),
@@ -430,7 +468,7 @@ def evaluate_supplier_quote(
                     explanation_kn=(
                         f"ನೆಟ್ {payment_days} ದಿನಗಳು MSMED ಸೆಕ್ಷನ್ 15 ರ 45 ದಿನಗಳ ಮಿತಿಯನ್ನು ಮೀರಿದೆ. "
                         "ಆದರೆ ಇದು ಅರ್ಹ ನೋಂದಾಯಿತ ಸೂಕ್ಷ್ಮ/ಸಣ್ಣ ಉತ್ಪಾದಕರು ಮತ್ತು ಸೇವಾ ಪೂರೈಕೆದಾರರಿಗೆ "
-                        f"ಮಾತ್ರ ಅನ್ವಯಿಸುತ್ತದೆ. ({eligibility_reason}) ಆದ್ದರಿಂದ ಇದು ಅಂತಿಮ ಕಾನೂನು/ತೆರಿಗೆ "
+                        f"ಮಾತ್ರ ಅನ್ವಯಿಸುತ್ತದೆ. ({eligibility_reason_kn}) ಆದ್ದರಿಂದ ಇದು ಅಂತಿಮ ಕಾನೂನು/ತೆರಿಗೆ "
                         "ತೀರ್ಮಾನವಲ್ಲ — ದಯವಿಟ್ಟು ಪೂರೈಕೆದಾರರ ಉದ್ಯಮ್ ಪ್ರಮಾಣಪತ್ರವನ್ನು ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ."
                         f"{trigger_note_kn}"
                     ),
@@ -484,7 +522,7 @@ def evaluate_supplier_quote(
                     explanation_kn=(
                         f"{payment_days} ದಿನಗಳ ಪಾವತಿ ಅವಧಿ ಲಿಖಿತ ಒಪ್ಪಂದವಿದ್ದರೆ ಮಾತ್ರ 45 ದಿನಗಳ ಮಿತಿಯಲ್ಲಿದೆ. "
                         f"ಲಿಖಿತ ಒಪ್ಪಂದವಿಲ್ಲದಿದ್ದರೆ MSMED ಸೆಕ್ಷನ್ 15 ರಂತೆ 15 ದಿನಗಳ ಡಿಫಾಲ್ಟ್ ಅವಧಿ "
-                        f"ಅನ್ವಯಿಸುತ್ತದೆ ({eligibility_reason}). ಇದನ್ನು ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ."
+                        f"ಅನ್ವಯಿಸುತ್ತದೆ ({eligibility_reason_kn}). ಇದನ್ನು ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ."
                         f"{trigger_note_kn}"
                     ),
                     page_number=page,
@@ -530,7 +568,7 @@ def evaluate_supplier_quote(
                     ),
                     explanation_kn=(
                         "MSMED ಸೆಕ್ಷನ್ 15 ರಂತೆ ಲಿಖಿತ ಒಪ್ಪಂದವಿಲ್ಲದಿದ್ದರೆ 15 ದಿನಗಳ ಡಿಫಾಲ್ಟ್ ಅವಧಿ "
-                        f"ಅನ್ವಯಿಸಬಹುದು. ({eligibility_reason}) ಆದ್ದರಿಂದ ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ "
+                        f"ಅನ್ವಯಿಸಬಹುದು. ({eligibility_reason_kn}) ಆದ್ದರಿಂದ ಸಿಎ ಜೊತೆ ಪರಿಶೀಲಿಸಿ "
                         f"ಮತ್ತು ಪಾವತಿ ಅವಧಿಯನ್ನು ಲಿಖಿತವಾಗಿ ದೃಢಪಡಿಸಿ.{trigger_note_kn}"
                     ),
                     page_number=page,
@@ -598,7 +636,8 @@ def evaluate_supplier_quote(
     # 2. Pricing & Omission Checks
     # ------------------------------------------------------------------
     if extraction.gst_treatment == GstTreatment.UNSPECIFIED:
-        g_page, g_quote, g_bbox, g_hw = _span_fields(extraction, "gst", "price", "total")
+        # Never fall back to price/total clause when GST is omitted from the quote.
+        g_page, g_quote, g_bbox, g_hw = _span_fields(extraction, "gst")
         findings.append(
             Finding(
                 id="quote-unspecified-gst",
@@ -635,7 +674,8 @@ def evaluate_supplier_quote(
         )
 
     if extraction.gst_treatment == GstTreatment.EXCLUSIVE and extraction.gst_rate is None:
-        g_page, g_quote, g_bbox, g_hw = _span_fields(extraction, "gst", "price", "total")
+        # Preserve genuine GST clause evidence only; never fall back to price/total.
+        g_page, g_quote, g_bbox, g_hw = _span_fields(extraction, "gst")
         findings.append(
             Finding(
                 id="quote-exclusive-gst-rate-missing",
@@ -673,7 +713,8 @@ def evaluate_supplier_quote(
         )
 
     if extraction.damaged_return_window_days is None:
-        r_page, r_quote, r_bbox, r_hw = _span_fields(extraction, "returns", "damaged_lot", "warranty")
+        # Never fall back to unrelated warranty terms for missing damaged-lot return policy.
+        r_page, r_quote, r_bbox, r_hw = _span_fields(extraction, "returns", "damaged_lot")
         findings.append(
             Finding(
                 id="quote-missing-damaged-return-window",
@@ -710,7 +751,7 @@ def evaluate_supplier_quote(
 
     if extraction.advance_pct is not None and extraction.advance_pct > MAX_SAFE_ADVANCE_PCT:
         adv_str = _format_pct(extraction.advance_pct)
-        a_page, a_quote, a_bbox, a_hw = _span_fields(extraction, "advance", "delivery", "payment_terms")
+        a_page, a_quote, a_bbox, a_hw = _span_fields(extraction, "advance", "delivery")
         if extraction.is_advance_non_refundable is True and extraction.delivery_sla_days is None:
             findings.append(
                 Finding(
@@ -885,9 +926,9 @@ def evaluate_supplier_quote(
         }
         for field_name in quote_cashflow.applied_handwritten_overrides:
             override_evidence_keys.extend(evidence_key_map.get(field_name, (field_name,)))
-        override_evidence_keys.extend(("price", "total"))
 
-        fields_list = ", ".join(quote_cashflow.applied_handwritten_overrides)
+        fields_en = format_field_list(quote_cashflow.applied_handwritten_overrides, lang="en")
+        fields_kn = format_field_list(quote_cashflow.applied_handwritten_overrides, lang="kn")
         hw_page, hw_quote, hw_bbox, _ = _span_fields(extraction, *override_evidence_keys)
         delta_note_en = ""
         delta_note_kn = ""
@@ -916,15 +957,15 @@ def evaluate_supplier_quote(
                 is_omission=False,
                 title_en="Handwritten Price Edit Detected",
                 title_kn="ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಿದ ಬೆಲೆ ಪತ್ತೆಯಾಗಿದೆ",
-                summary_en=f"Manual edit overrides printed quote text for: {fields_list}.",
-                summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_list}.",
+                summary_en=f"Manual edit overrides printed quote text for: {fields_en}.",
+                summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_kn}.",
                 explanation_en=(
-                    f"Handwritten changes were used for {fields_list} in the quote total."
+                    f"Handwritten changes were used for {fields_en} in the quote total."
                     f"{delta_note_en} Ask the supplier to countersign and date next to every "
                     "handwritten edit before sending an advance or confirming the order."
                 ),
                 explanation_kn=(
-                    f"ಒಟ್ಟು ಮೊತ್ತದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
+                    f"ಒಟ್ಟು ಮೊತ್ತದ ಲೆಕ್ಕದಲ್ಲಿ {fields_kn} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
                     f"{delta_note_kn} ಮುಂಗಡ ಹಣ ಕಳುಹಿಸುವ ಮೊದಲು ಪ್ರತಿ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ "
                     "ಪೂರೈಕೆದಾರರ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಪಡೆಯಿರಿ."
                 ),

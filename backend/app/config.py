@@ -59,6 +59,32 @@ def _parse_positive_int(raw: Optional[str], default: int) -> int:
     return value if value > 0 else default
 
 
+def _parse_strict_optional_positive_int(raw: Optional[str], var_name: str) -> Optional[int]:
+    if raw is None or not raw.strip():
+        return None
+    stripped = raw.strip()
+    try:
+        value = int(stripped)
+    except ValueError as exc:
+        raise ValueError(f"{var_name} must be a positive integer when set (got {stripped!r})") from exc
+    if value <= 0:
+        raise ValueError(f"{var_name} must be a positive integer when set (got {value})")
+    return value
+
+
+def _parse_strict_positive_int(raw: Optional[str], var_name: str, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    stripped = raw.strip()
+    try:
+        value = int(stripped)
+    except ValueError as exc:
+        raise ValueError(f"{var_name} must be a positive integer (got {stripped!r})") from exc
+    if value <= 0:
+        raise ValueError(f"{var_name} must be a positive integer (got {value})")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings read from environment variables (zero secrets exposed)."""
@@ -78,6 +104,16 @@ class Settings:
     auth_require_device_token: bool = False
     allow_legacy_device_id: bool = True
     local_media_signing_secret: Optional[str] = None
+    rate_limit_enabled: bool = True
+    rate_limit_register_per_ip_per_hour: int = 20
+    rate_limit_rotate_per_device_per_hour: int = 10
+    rate_limit_legibility_per_device_per_min: int = 30
+    rate_limit_scan_per_device_per_min: int = 6
+    rate_limit_scan_per_device_per_day: int = 20
+    # Unset (None) until owner configures an explicit beta daily budget.
+    rate_limit_scan_global_per_day: Optional[int] = None
+    rate_limit_trust_proxy_headers: bool = False
+    rate_limit_trusted_proxy_hops: int = 1
     allowed_origins: list[str] = field(default_factory=lambda: list(_DEFAULT_ALLOWED_ORIGINS))
     deposit_opportunity_cost_rate: float = DEFAULT_OPPORTUNITY_COST_ANNUAL_RATE
     local_db_path: Path = _BACKEND_DIR / ".local" / "kavach.db"
@@ -144,6 +180,40 @@ def load_settings() -> Settings:
             default=True,
         ),
         local_media_signing_secret=_clean_env("LOCAL_MEDIA_SIGNING_SECRET"),
+        rate_limit_enabled=parse_bool_env(os.getenv("RATE_LIMIT_ENABLED"), default=True),
+        rate_limit_register_per_ip_per_hour=_parse_positive_int(
+            os.getenv("RATE_LIMIT_REGISTER_PER_IP_PER_HOUR"),
+            default=20,
+        ),
+        rate_limit_rotate_per_device_per_hour=_parse_positive_int(
+            os.getenv("RATE_LIMIT_ROTATE_PER_DEVICE_PER_HOUR"),
+            default=10,
+        ),
+        rate_limit_legibility_per_device_per_min=_parse_positive_int(
+            os.getenv("RATE_LIMIT_LEGIBILITY_PER_DEVICE_PER_MIN"),
+            default=30,
+        ),
+        rate_limit_scan_per_device_per_min=_parse_positive_int(
+            os.getenv("RATE_LIMIT_SCAN_PER_DEVICE_PER_MIN"),
+            default=6,
+        ),
+        rate_limit_scan_per_device_per_day=_parse_positive_int(
+            os.getenv("RATE_LIMIT_SCAN_PER_DEVICE_PER_DAY"),
+            default=20,
+        ),
+        rate_limit_scan_global_per_day=_parse_strict_optional_positive_int(
+            os.getenv("RATE_LIMIT_SCAN_GLOBAL_PER_DAY"),
+            "RATE_LIMIT_SCAN_GLOBAL_PER_DAY",
+        ),
+        rate_limit_trust_proxy_headers=parse_bool_env(
+            os.getenv("RATE_LIMIT_TRUST_PROXY_HEADERS"),
+            default=False,
+        ),
+        rate_limit_trusted_proxy_hops=_parse_strict_positive_int(
+            os.getenv("RATE_LIMIT_TRUSTED_PROXY_HOPS"),
+            "RATE_LIMIT_TRUSTED_PROXY_HOPS",
+            default=1,
+        ),
         allowed_origins=_parse_origins(os.getenv("ALLOWED_ORIGINS")),
         deposit_opportunity_cost_rate=_parse_rate(
             os.getenv("DEPOSIT_OPPORTUNITY_COST_RATE"),

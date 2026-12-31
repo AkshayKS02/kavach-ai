@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import ipaddress
 import logging
 import secrets
 from typing import Literal, Optional
@@ -36,6 +37,12 @@ from app.db import (
 )
 from app.extractor import ExtractionError, ImageInput, extract_document
 from app.legibility import MAX_IMAGE_BYTES, check_legibility_bytes
+from app.rate_limit import (
+    RateLimitCheck,
+    RateLimiter,
+    RateLimitUnavailableError,
+    create_rate_limiter,
+)
 from app.rules.formatting import format_inr
 from app.rules.lease_rules import evaluate_lease
 from app.rules.models import LeaseExtraction, SupplierQuoteExtraction
@@ -144,6 +151,111 @@ def _get_store(app: FastAPI) -> ScanStore:
     return app.state.store
 
 
+def _get_rate_limiter(app: FastAPI) -> Optional[RateLimiter]:
+    cfg: Settings = app.state.settings
+    if not cfg.rate_limit_enabled:
+        return None
+    if app.state.rate_limiter is None:
+        # Reuse existing Supabase client if SupabaseScanStore is already initialized.
+        existing_store = app.state.store
+        sb_client = getattr(existing_store, "_client", None)
+        app.state.rate_limiter = create_rate_limiter(cfg, supabase_client=sb_client)
+    return app.state.rate_limiter
+
+
+def _parse_ip_literal(raw: str) -> Optional[str]:
+    try:
+        return str(ipaddress.ip_address(raw.strip()))
+    except ValueError:
+        return None
+
+
+def _get_client_ip(
+    request: Request,
+    trust_proxy_headers: bool,
+    trusted_proxy_hops: int = 1,
+) -> str:
+    if trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            valid_ips = [
+                parsed
+                for part in forwarded.split(",")
+                if (parsed := _parse_ip_literal(part)) is not None
+            ]
+            if valid_ips:
+                hops = max(1, int(trusted_proxy_hops))
+                # Proxies append client IP on the right; index right-to-left to block spoofing.
+                idx = max(0, len(valid_ips) - hops)
+                return valid_ips[idx]
+    if request.client and request.client.host:
+        return _parse_ip_literal(request.client.host) or request.client.host
+    return "unknown"
+
+
+def _enforce_rate_limit_batch(
+    app: FastAPI,
+    checks: list[RateLimitCheck],
+) -> None:
+    try:
+        limiter = _get_rate_limiter(app)
+        if limiter is None:
+            return
+        decision = limiter.consume_batch(checks)
+    except (RateLimitUnavailableError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Rate limiter is temporarily unavailable. Please try again shortly.",
+            headers={"Retry-After": "30"},
+        ) from exc
+
+    if not decision.allowed:
+        detail_map = {item.label: item.detail for item in checks}
+        detail = detail_map.get(
+            decision.denied_label or "",
+            "Rate limit reached. Please try again later.",
+        )
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
+
+def _enforce_rate_limit(
+    app: FastAPI,
+    *,
+    scope: str,
+    subject: str,
+    window_seconds: int,
+    limit: int,
+    detail: str,
+) -> None:
+    try:
+        limiter = _get_rate_limiter(app)
+        if limiter is None:
+            return
+        decision = limiter.consume(
+            scope=scope,
+            subject=subject,
+            window_seconds=window_seconds,
+            limit=limit,
+        )
+    except (RateLimitUnavailableError, ValueError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Rate limiter is temporarily unavailable. Please try again shortly.",
+            headers={"Retry-After": "30"},
+        ) from exc
+
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(decision.retry_after_seconds)},
+        )
+
+
 def _get_token_pepper(app: FastAPI) -> str:
     cfg: Settings = app.state.settings
     if cfg.device_token_pepper:
@@ -248,6 +360,7 @@ def _resolve_device_id(request: Request, legacy_device_id: Optional[str]) -> str
 def create_app(
     settings: Optional[Settings] = None,
     store: Optional[ScanStore] = None,
+    rate_limiter: Optional[RateLimiter] = None,
 ) -> FastAPI:
     """Create and configure the Kavach FastAPI app instance."""
     cfg = settings or load_settings()
@@ -259,6 +372,7 @@ def create_app(
     )
     app.state.settings = cfg
     app.state.store = store
+    app.state.rate_limiter = rate_limiter
     # Ephemeral fallbacks are used only for offline/mock testing when env secrets are unset.
     app.state.ephemeral_pepper = secrets.token_urlsafe(32)
     if cfg.mock_ai and not cfg.device_token_pepper:
@@ -320,6 +434,20 @@ def create_app(
         status_code=201,
     )
     def register_device(request: Request) -> DeviceCredentialsResponse:
+        active_settings: Settings = request.app.state.settings
+        client_ip = _get_client_ip(
+            request,
+            active_settings.rate_limit_trust_proxy_headers,
+            active_settings.rate_limit_trusted_proxy_hops,
+        )
+        _enforce_rate_limit(
+            request.app,
+            scope="register_ip_hour",
+            subject=client_ip,
+            window_seconds=3600,
+            limit=active_settings.rate_limit_register_per_ip_per_hour,
+            detail="Too many device registration attempts. Please try again later.",
+        )
         pepper = _get_token_pepper(request.app)
         store = _get_store(request.app)
         last_conflict: Optional[Exception] = None
@@ -350,6 +478,15 @@ def create_app(
         request: Request,
         auth: AuthContext = Depends(_require_authenticated_device),
     ) -> DeviceCredentialsResponse:
+        active_settings: Settings = request.app.state.settings
+        _enforce_rate_limit(
+            request.app,
+            scope="rotate_dev_hour",
+            subject=auth.device_id,
+            window_seconds=3600,
+            limit=active_settings.rate_limit_rotate_per_device_per_hour,
+            detail="Too many credential rotation requests. Please try again later.",
+        )
         pepper = _get_token_pepper(request.app)
         store = _get_store(request.app)
         new_raw_token = generate_device_token()
@@ -374,10 +511,25 @@ def create_app(
 
     @app.post("/api/legibility", response_model=LegibilityResponse)
     async def check_page_legibility(
+        request: Request,
         file: UploadFile = File(...),
         page_number: int = Form(default=1, ge=1),
-        _auth: Optional[AuthContext] = Depends(_require_optional_device_for_legibility),
+        auth: Optional[AuthContext] = Depends(_require_optional_device_for_legibility),
     ) -> LegibilityResponse:
+        active_settings: Settings = request.app.state.settings
+        subject = (
+            f"dev:{auth.device_id}"
+            if auth is not None
+            else f"ip:{_get_client_ip(request, active_settings.rate_limit_trust_proxy_headers, active_settings.rate_limit_trusted_proxy_hops)}"
+        )
+        _enforce_rate_limit(
+            request.app,
+            scope="legibility_min",
+            subject=subject,
+            window_seconds=60,
+            limit=active_settings.rate_limit_legibility_per_device_per_min,
+            detail="Too many legibility checks. Please wait a moment and retry.",
+        )
         raw_bytes = await _read_upload_limited(file, max_bytes=MAX_IMAGE_BYTES)
         try:
             return check_legibility_bytes(raw_bytes, page_number=page_number)
@@ -402,10 +554,52 @@ def create_app(
         if not uploads:
             raise HTTPException(status_code=400, detail="At least one document image is required.")
         if len(uploads) > active_settings.max_scan_pages:
+            for upload in uploads:
+                try:
+                    await upload.close()
+                except Exception:  # noqa: BLE001
+                    pass
             raise HTTPException(
                 status_code=400,
                 detail=f"Maximum {active_settings.max_scan_pages} pages allowed per scan.",
             )
+
+        # Atomically evaluate & consume all applicable scan quotas in a single operation
+        # (global daily -> device daily -> device minute). Uses PostgreSQL now() when live;
+        # if ANY quota is exhausted, ZERO other quotas are incremented.
+        scan_checks: list[RateLimitCheck] = []
+        if active_settings.rate_limit_scan_global_per_day is not None:
+            scan_checks.append(
+                RateLimitCheck(
+                    label="scan_global_day",
+                    scope="scan_global_day",
+                    subject="all",
+                    window_seconds=86400,
+                    limit=active_settings.rate_limit_scan_global_per_day,
+                    detail="Service daily scan capacity reached. Please try again tomorrow.",
+                )
+            )
+        scan_checks.extend(
+            [
+                RateLimitCheck(
+                    label="scan_dev_day",
+                    scope="scan_dev_day",
+                    subject=clean_device_id,
+                    window_seconds=86400,
+                    limit=active_settings.rate_limit_scan_per_device_per_day,
+                    detail="Daily scan limit reached for this device. Please try again tomorrow.",
+                ),
+                RateLimitCheck(
+                    label="scan_dev_min",
+                    scope="scan_dev_min",
+                    subject=clean_device_id,
+                    window_seconds=60,
+                    limit=active_settings.rate_limit_scan_per_device_per_min,
+                    detail="Too many scan requests in a short window. Please wait a moment and retry.",
+                ),
+            ]
+        )
+        _enforce_rate_limit_batch(request.app, scan_checks)
 
         image_inputs: list[ImageInput] = []
         image_blobs: list[PreparedBlob] = []

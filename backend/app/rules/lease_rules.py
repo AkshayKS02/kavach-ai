@@ -10,6 +10,7 @@ from app.rules.cashflow import (
     calculate_lease_cashflow,
 )
 from app.rules.formatting import format_inr
+from app.rules.localization import format_field_list
 from app.rules.models import EvidenceSpan, GstTreatment, LeaseExtraction
 from app.schemas import BusinessProfile, Finding, FindingCategory
 
@@ -294,9 +295,9 @@ def evaluate_lease(
         }
         for field_name in cashflow.applied_handwritten_overrides:
             override_evidence_keys.extend(evidence_key_map.get(field_name, (field_name,)))
-        override_evidence_keys.extend(("rent", "deposit"))
 
-        fields_list = ", ".join(cashflow.applied_handwritten_overrides)
+        fields_en = format_field_list(cashflow.applied_handwritten_overrides, lang="en")
+        fields_kn = format_field_list(cashflow.applied_handwritten_overrides, lang="kn")
         page, quote, bbox, _ = _span_fields(extraction, *override_evidence_keys)
         delta_note_en = ""
         delta_note_kn = ""
@@ -325,15 +326,15 @@ def evaluate_lease(
                 is_omission=False,
                 title_en="Handwritten Amount Edit Detected",
                 title_kn="ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಿದ ಮೊತ್ತ ಪತ್ತೆಯಾಗಿದೆ",
-                summary_en=f"Manual edit overrides printed text for: {fields_list}.",
-                summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_list}.",
+                summary_en=f"Manual edit overrides printed text for: {fields_en}.",
+                summary_kn=f"ಮುದ್ರಿತ ಮೊತ್ತವನ್ನು ಕೈಬರಹದಲ್ಲಿ ಬದಲಾಯಿಸಲಾಗಿದೆ: {fields_kn}.",
                 explanation_en=(
-                    f"Handwritten changes were used for {fields_list} in the cost calculation."
+                    f"Handwritten changes were used for {fields_en} in the cost calculation."
                     f"{delta_note_en} Make sure both you and the landlord sign initials and date "
                     "next to every handwritten edit before signing."
                 ),
                 explanation_kn=(
-                    f"ವೆಚ್ಚದ ಲೆಕ್ಕದಲ್ಲಿ {fields_list} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
+                    f"ವೆಚ್ಚದ ಲೆಕ್ಕದಲ್ಲಿ {fields_kn} ಗೆ ಕೈಬರಹದ ಮೊತ್ತವನ್ನು ಬಳಸಲಾಗಿದೆ."
                     f"{delta_note_kn} ಸಹಿ ಮಾಡುವ ಮೊದಲು ಪ್ರತಿ ಕೈಬರಹದ ಬದಲಾವಣೆಯ ಪಕ್ಕದಲ್ಲಿ ಇಬ್ಬರೂ "
                     "ಸಣ್ಣ ಸಹಿ ಮತ್ತು ದಿನಾಂಕ ಹಾಕಿ."
                 ),
@@ -358,7 +359,8 @@ def evaluate_lease(
     # 3. Missing Clauses / Omissions
     # ------------------------------------------------------------------
     if extraction.deposit_refund_days is None:
-        page, quote, bbox, hw = _span_fields(extraction, "deposit_refund", "deposit")
+        # Never fall back to general "deposit" clause for a missing refund timeline.
+        page, quote, bbox, hw = _span_fields(extraction, "deposit_refund")
         findings.append(
             Finding(
                 id="lease-missing-deposit-refund-timeline",
@@ -435,7 +437,8 @@ def evaluate_lease(
         )
 
     if extraction.gst_treatment == GstTreatment.UNSPECIFIED:
-        page, quote, bbox, hw = _span_fields(extraction, "gst", "rent")
+        # Never fall back to "rent" clause when GST is omitted from the document.
+        page, quote, bbox, hw = _span_fields(extraction, "gst")
         exposure_note = ""
         exposure_kn = ""
         if cashflow.potential_gst_exposure_monthly is not None:
@@ -483,7 +486,8 @@ def evaluate_lease(
             )
         )
     elif extraction.gst_treatment == GstTreatment.EXCLUSIVE and extraction.gst_rate is None:
-        page, quote, bbox, hw = _span_fields(extraction, "gst", "rent")
+        # Preserve genuine GST clause evidence only; never fall back to "rent".
+        page, quote, bbox, hw = _span_fields(extraction, "gst")
         assumed_fmt = format_inr(cashflow.gst_amount_monthly)
         findings.append(
             Finding(
@@ -527,7 +531,8 @@ def evaluate_lease(
         )
 
     if extraction.has_repair_split_terms is not True:
-        page, quote, bbox, hw = _span_fields(extraction, "repairs", "maintenance")
+        # Never fall back to CAM/maintenance clause for a missing repair split (Phase 1E defect).
+        page, quote, bbox, hw = _span_fields(extraction, "repairs")
         findings.append(
             Finding(
                 id="lease-missing-repair-split",
