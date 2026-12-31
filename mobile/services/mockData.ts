@@ -274,7 +274,7 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
     image_urls: [],
     audio_summary_url: null,
     audio_summary_text_en:
-      'Good news: No walk-away traps or missing required clauses were found in the Indiranagar Tailoring Unit lease. True monthly cost is ₹19,800 against ₹18,000 printed rent. One minor negotiation point is available on the lock-in notice period.',
+      'Good news: No walk-away traps or missing required clauses were found in the Indiranagar Tailoring Unit lease. True monthly cost is ₹19,800 against ₹18,000 printed rent. One minor negotiation point is available on the mutual termination notice period.',
     audio_summary_text_kn:
       'ಒಳ್ಳೆಯ ಸುದ್ದಿ: ಇಂದಿರಾನಗರ ಟೈಲರಿಂಗ್ ಘಟಕದ ಒಪ್ಪಂದದಲ್ಲಿ ಯಾವುದೇ ದೊಡ್ಡ ಅಪಾಯ ಅಥವಾ ಬಿಟ್ಟುಹೋದ ಷರತ್ತುಗಳಿಲ್ಲ. ₹18,000 ಮುದ್ರಿತ ಬಾಡಿಗೆಗೆ ನಿಜವಾದ ವೆಚ್ಚ ₹19,800 ಆಗಿದೆ. ನೋಟಿಸ್ ಅವಧಿಯ ಬಗ್ಗೆ ಒಂದು ಸಣ್ಣ ಚರ್ಚಾ ಅಂಶವಿದೆ.',
     cost_breakdown: {
@@ -288,7 +288,7 @@ export const MOCK_SCAN_REPORTS: ScanReport[] = [
         id: 'finding-safe-1',
         category: 'negotiate',
         is_omission: false,
-        title_en: 'Reduce Lock-In Notice to 30 Days',
+        title_en: 'Reduce Mutual Notice to 30 Days',
         title_kn: 'ನೋಟಿಸ್ ಅವಧಿಯನ್ನು 30 ದಿನಗಳಿಗೆ ಇಳಿಸಿ',
         summary_en: 'Mutual 60-day notice is fair, though 30 days adds flexibility.',
         summary_kn: 'ಇಬ್ಬರಿಗೂ 60 ದಿನಗಳ ನೋಟಿಸ್ ನ್ಯಾಯವಾಗಿದೆ; 30 ದಿನ ಇನ್ನಷ್ಟು ಸುಲಭವಾಗುತ್ತದೆ.',

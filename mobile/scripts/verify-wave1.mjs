@@ -10,27 +10,28 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 
-function resolveTscBin() {
+function resolveTscScript() {
   const candidates = [
-    path.join(mobileRoot, 'node_modules', '.bin', 'tsc'),
-    '/tmp/kavach-mobile-nm/node_modules/.bin/tsc',
+    path.join(mobileRoot, 'node_modules', 'typescript', 'bin', 'tsc'),
+    '/tmp/kavach-mobile-nm/node_modules/typescript/bin/tsc',
   ];
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) {
-      return bin;
+  for (const script of candidates) {
+    if (fs.existsSync(script)) {
+      return script;
     }
   }
-  throw new Error('Could not find tsc binary. Install mobile deps or link node_modules first.');
+  throw new Error('Could not find tsc script. Install mobile deps or link node_modules first.');
 }
 
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kavach-wave1-verify-'));
 const require = createRequire(import.meta.url);
 
 try {
-  const tscBin = resolveTscBin();
+  const tscScript = resolveTscScript();
   execFileSync(
-    tscBin,
+    process.execPath,
     [
+      tscScript,
       '--outDir',
       outDir,
       '--rootDir',

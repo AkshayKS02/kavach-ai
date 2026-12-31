@@ -10,17 +10,17 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const mobileRoot = path.resolve(__dirname, '..');
 
-function resolveTscBin() {
+function resolveTscScript() {
   const candidates = [
-    path.join(mobileRoot, 'node_modules', '.bin', 'tsc'),
-    '/tmp/kavach-mobile-nm/node_modules/.bin/tsc',
+    path.join(mobileRoot, 'node_modules', 'typescript', 'bin', 'tsc'),
+    '/tmp/kavach-mobile-nm/node_modules/typescript/bin/tsc',
   ];
-  for (const bin of candidates) {
-    if (fs.existsSync(bin)) {
-      return bin;
+  for (const script of candidates) {
+    if (fs.existsSync(script)) {
+      return script;
     }
   }
-  throw new Error('Could not find tsc binary. Install mobile deps or link node_modules first.');
+  throw new Error('Could not find tsc script. Install mobile deps or link node_modules first.');
 }
 
 function resolveNodeModulesDir() {
@@ -56,7 +56,7 @@ const require = createRequire(import.meta.url);
 
 async function main() {
   try {
-    const tscBin = resolveTscBin();
+    const tscScript = resolveTscScript();
     const nmDir = resolveNodeModulesDir();
     const tsconfigPath = path.join(outDir, 'tsconfig.verify.json');
     fs.writeFileSync(
@@ -96,7 +96,7 @@ async function main() {
         2
       )
     );
-    execFileSync(tscBin, ['--project', tsconfigPath], { stdio: 'pipe' });
+    execFileSync(process.execPath, [tscScript, '--project', tsconfigPath], { stdio: 'pipe' });
 
     const originalLoad = Module._load;
     const events = [];
