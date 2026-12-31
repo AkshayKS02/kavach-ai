@@ -92,7 +92,7 @@ class _GeminiLeasePayload(BaseModel):
     deposit_refund_days: Optional[int] = Field(default=None, ge=0)
     gst_treatment: GstTreatment = GstTreatment.UNSPECIFIED
     gst_rate: Optional[float] = Field(default=None, ge=0, le=1)
-    lease_term_months: int = Field(default=11, gt=0)
+    lease_term_months: int = Field(default=11, ge=1)
     unilateral_deposit_forfeiture: Optional[bool] = None
     arbitrary_eviction_without_cause: Optional[bool] = None
     uncapped_maintenance_pass_through: Optional[bool] = None

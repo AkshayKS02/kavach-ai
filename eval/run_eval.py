@@ -227,7 +227,7 @@ def resolve_eval_mode(force_mock: bool, environ: Optional[dict[str, str]] = None
     base = load_settings() if environ is None else Settings(
         mock_ai=False,
         gemini_api_key=gemini_key,
-        gemini_model=(env.get("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash",
+        gemini_model=(env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
         sarvam_api_key=(env.get("SARVAM_API_KEY") or "").strip() or None,
     )
     return EvalModeConfig(
