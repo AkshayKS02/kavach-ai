@@ -42,6 +42,55 @@ class StatusBadge(str, Enum):
     SAFE = "safe"
 
 
+class ConfidenceLevel(str, Enum):
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+    MISSING = "missing"
+
+
+class FieldConfidence(BaseModel):
+    """Categorical extraction confidence & review metadata (never verified correctness)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    label_en: str
+    label_kn: str
+    level: ConfidenceLevel
+    source: Literal["printed", "handwritten", "not_found", "unclear"] = "printed"
+    value_present: bool
+    needs_review: bool = False
+    reason_en: Optional[str] = None
+    reason_kn: Optional[str] = None
+
+
+class CostAdjustment(BaseModel):
+    """Structured signed cost/override/assumption transparency item."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: str
+    kind: Literal["override", "add_on", "gst", "assumed_financing", "principal_override"]
+    label_en: str
+    label_kn: str
+    printed_amount: float = Field(..., ge=0)
+    effective_amount: float = Field(..., ge=0)
+    delta: float
+    is_override: bool = False
+    is_assumed: bool = False
+    included_in_total: bool = True
+    basis_en: Optional[str] = None
+    basis_kn: Optional[str] = None
+
+    @field_validator("printed_amount", "effective_amount", "delta")
+    @classmethod
+    def _ensure_finite_adjustment(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("cost adjustment amount must be finite")
+        return value
+
+
 def validate_normalized_bbox(value: Any) -> Optional[list[int]]:
     """Validate normalized [y_min, x_min, y_max, x_max] coordinates in 0..1000."""
     if value is None:
@@ -107,7 +156,11 @@ class CostAddOn(BaseModel):
 
 
 class CostBreakdown(BaseModel):
-    """Locked CostBreakdown contract returned inside ScanReport."""
+    """Locked CostBreakdown contract returned inside ScanReport.
+
+    Phase 1H transparency fields are all optional with safe defaults so existing
+    stored reports remain 100% backward compatible.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -115,6 +168,13 @@ class CostBreakdown(BaseModel):
     true_monthly_cost: float = Field(..., ge=0)
     currency: Literal["INR"] = "INR"
     add_ons: list[CostAddOn] = Field(default_factory=list)
+    printed_base_amount: Optional[float] = Field(default=None, ge=0)
+    effective_base_amount: Optional[float] = Field(default=None, ge=0)
+    monthly_cash_outflow: Optional[float] = Field(default=None, ge=0)
+    effective_deposit_amount: Optional[float] = Field(default=None, ge=0)
+    deposit_opportunity_cost_monthly: Optional[float] = Field(default=None, ge=0)
+    deposit_opportunity_cost_annual_rate: Optional[float] = Field(default=None, ge=0, le=1)
+    adjustments: list[CostAdjustment] = Field(default_factory=list)
 
     @field_validator("printed_monthly_cost", "true_monthly_cost")
     @classmethod
@@ -148,6 +208,7 @@ class Finding(BaseModel):
     # Traceability & legal-review flags (optional with safe defaults for contract compatibility)
     is_handwritten_override: bool = False
     needs_human_review: bool = False
+    confidence_level: Optional[ConfidenceLevel] = None
 
     @field_validator("bbox", mode="before")
     @classmethod
@@ -172,6 +233,7 @@ class ScanReport(BaseModel):
     audio_summary_text_kn: str
     cost_breakdown: CostBreakdown
     findings: list[Finding] = Field(default_factory=list)
+    field_confidences: list[FieldConfidence] = Field(default_factory=list)
 
 
 class DeviceCredentialsResponse(BaseModel):

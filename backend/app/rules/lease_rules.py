@@ -9,9 +9,10 @@ from app.rules.cashflow import (
     CashflowResult,
     calculate_lease_cashflow,
 )
+from app.rules.confidence import build_field_confidences, lookup_confidence_level
 from app.rules.formatting import format_inr
 from app.rules.localization import format_field_list
-from app.rules.models import EvidenceSpan, GstTreatment, LeaseExtraction
+from app.rules.models import EvidenceSpan, GstTreatment, LeaseExtraction, LockInScope
 from app.schemas import BusinessProfile, Finding, FindingCategory
 
 MAX_SAFE_ESCALATION_PCT = 10.0
@@ -55,6 +56,7 @@ def evaluate_lease(
         extraction,
         annual_opportunity_cost_rate=annual_opportunity_cost_rate,
     )
+    field_confs = build_field_confidences(extraction)
     findings: list[Finding] = []
     deposit_fmt = format_inr(cashflow.effective_security_deposit)
 
@@ -284,6 +286,277 @@ def evaluate_lease(
         )
 
     # ------------------------------------------------------------------
+    # 1b. Minimum Lock-In Period (distinct from lease_term_months)
+    # ------------------------------------------------------------------
+    lock_in_months = extraction.lock_in_months
+    lock_in_scope = extraction.lock_in_scope
+    lock_in_ambiguous = extraction.lock_in_is_ambiguous is True
+    # Only bind to explicit "lock_in" evidence — never fall back to lease term or eviction.
+    li_page, li_quote, li_bbox, li_hw = _span_fields(extraction, "lock_in")
+    li_start = (extraction.lock_in_start_description or "").strip()
+    li_end = (extraction.lock_in_end_description or "").strip()
+    li_window_en = ""
+    li_window_kn = ""
+    if li_start and li_end:
+        li_window_en = f" Stated window: {li_start} to {li_end}."
+        li_window_kn = f" ಉಲ್ಲೇಖಿತ ಅವಧಿ: {li_start} ರಿಂದ {li_end}."
+    elif li_start:
+        li_window_en = f" Stated start: {li_start}."
+        li_window_kn = f" ಉಲ್ಲೇಖಿತ ಆರಂಭ: {li_start}."
+    elif li_end:
+        li_window_en = f" Stated end: {li_end}."
+        li_window_kn = f" ಉಲ್ಲೇಖಿತ ಅಂತ್ಯ: {li_end}."
+
+    if lock_in_months is not None and lock_in_months > extraction.lease_term_months:
+        findings.append(
+            Finding(
+                id="lease-lock-in-exceeds-term",
+                category=FindingCategory.WALK_AWAY_TRAP,
+                is_omission=False,
+                title_en=f"Lock-In ({lock_in_months} mo) Exceeds Lease Term ({extraction.lease_term_months} mo)",
+                title_kn=f"ಲಾಕ್-ಇನ್ ({lock_in_months} ತಿಂ) ಒಪ್ಪಂದದ ಅವಧಿ ({extraction.lease_term_months} ತಿಂ) ಮೀರಿದೆ",
+                summary_en=(
+                    f"Extracted lock-in of {lock_in_months} months is longer than the "
+                    f"{extraction.lease_term_months}-month lease tenure."
+                ),
+                summary_kn=(
+                    f"{lock_in_months} ತಿಂಗಳ ಲಾಕ್-ಇನ್ ಅವಧಿ {extraction.lease_term_months} ತಿಂಗಳ "
+                    "ಒಪ್ಪಂದದ ಅವಧಿಗಿಂತ ಹೆಚ್ಚಾಗಿದೆ."
+                ),
+                explanation_en=(
+                    f"The document appears to state a {lock_in_months}-month minimum lock-in "
+                    f"inside a {extraction.lease_term_months}-month lease.{li_window_en} "
+                    "This contradiction should be clarified in writing before signing. "
+                    "Commercial risk flag only — not legal advice."
+                ),
+                explanation_kn=(
+                    f"{extraction.lease_term_months} ತಿಂಗಳ ಒಪ್ಪಂದದಲ್ಲಿ {lock_in_months} ತಿಂಗಳ "
+                    f"ಲಾಕ್-ಇನ್ ಅವಧಿ ಉಲ್ಲೇಖಿಸಲಾಗಿದೆ.{li_window_kn} ಸಹಿ ಮಾಡುವ ಮೊದಲು ಈ "
+                    "ವೈರುಧ್ಯವನ್ನು ಲಿಖಿತವಾಗಿ ಸ್ಪಷ್ಟಪಡಿಸಿ. ಇದು ವಾಣಿಜ್ಯ ಎಚ್ಚರಿಕೆ ಮಾತ್ರ."
+                ),
+                page_number=li_page,
+                verbatim_quote=li_quote,
+                bbox=li_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, the lock-in duration seems longer than the lease tenure. Could we "
+                    "clarify the exact lock-in period and exit notice terms in writing?"
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, ಲಾಕ್-ಇನ್ ಅವಧಿ ಒಪ್ಪಂದದ ಅವಧಿಗಿಂತ ಹೆಚ್ಚಾಗಿ ಕಾಣುತ್ತಿದೆ. ನಿಖರ ಲಾಕ್-ಇನ್ "
+                    "ಅವಧಿ ಮತ್ತು ನಿರ್ಗಮನ ನೋಟಿಸ್ ನಿಯಮವನ್ನು ಲಿಖಿತವಾಗಿ ಸ್ಪಷ್ಟಪಡಿಸಬಹುದೇ?"
+                ),
+                is_handwritten_override=li_hw,
+                needs_human_review=True,
+                confidence_level=lookup_confidence_level(field_confs, "lock_in_months", "lock_in_scope"),
+            )
+        )
+    elif lock_in_ambiguous or (
+        lock_in_months is not None and lock_in_months > 0 and lock_in_scope == LockInScope.UNKNOWN
+    ):
+        dur_en = (
+            f"of {lock_in_months} months "
+            if lock_in_months is not None and lock_in_months > 0
+            else ""
+        )
+        dur_kn = (
+            f"{lock_in_months} ತಿಂಗಳ "
+            if lock_in_months is not None and lock_in_months > 0
+            else ""
+        )
+        findings.append(
+            Finding(
+                id="lease-ambiguous-lock-in",
+                category=FindingCategory.NEGOTIATE,
+                is_omission=False,
+                title_en="Unclear Lock-In Clause — Review Needed",
+                title_kn="ಅಸ್ಪಷ್ಟ ಲಾಕ್-ಇನ್ ಷರತ್ತು — ಪರಿಶೀಲನೆ ಅಗತ್ಯ",
+                summary_en=(
+                    f"Lock-in terms {dur_en}are mentioned but duration, dates, or who is bound "
+                    "are unclear."
+                ),
+                summary_kn=(
+                    f"{dur_kn}ಲಾಕ್-ಇನ್ ಷರತ್ತು ಇದೆ, ಆದರೆ ಅವಧಿ, ದಿನಾಂಕ ಅಥವಾ ಯಾರಿಗೆ ಅನ್ವಯಿಸುತ್ತದೆ "
+                    "ಎಂಬುದು ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ."
+                ),
+                explanation_en=(
+                    f"Kavach detected a lock-in clause {dur_en}that does not clearly specify "
+                    "both parties' obligations or exact start/end boundaries."
+                    f"{li_window_en} Confirm whether early exit carries any penalty and whether "
+                    "the lock-in applies equally to both sides."
+                ),
+                explanation_kn=(
+                    f"ಕವಚ್ {dur_kn}ಲಾಕ್-ಇನ್ ಷರತ್ತನ್ನು ಗುರುತಿಸಿದೆ, ಆದರೆ ಇಬ್ಬರ ಜವಾಬ್ದಾರಿಗಳು "
+                    f"ಅಥವಾ ಆರಂಭ/ಅಂತ್ಯದ ದಿನಾಂಕಗಳು ಸ್ಪಷ್ಟವಾಗಿಲ್ಲ.{li_window_kn} ಬೇಗ ಖಾಲಿ ಮಾಡಿದರೆ "
+                    "ದಂಡ ಇದೆಯೇ ಮತ್ತು ಇಬ್ಬರಿಗೂ ಸಮಾನವಾಗಿ ಅನ್ವಯಿಸುತ್ತದೆಯೇ ಎಂದು ದೃಢಪಡಿಸಿ."
+                ),
+                page_number=li_page,
+                verbatim_quote=li_quote,
+                bbox=li_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, could we clearly write whether there is a lock-in period, exact start "
+                    "and end dates, and that it applies mutually to both of us?"
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, ಲಾಕ್-ಇನ್ ಅವಧಿ ಇದೆಯೇ, ಆರಂಭ ಮತ್ತು ಅಂತ್ಯದ ದಿನಾಂಕಗಳು ಹಾಗೂ ಅದು ಇಬ್ಬರಿಗೂ "
+                    "ಸಮಾನವಾಗಿ ಅನ್ವಯಿಸುತ್ತದೆಯೇ ಎಂದು ಸ್ಪಷ್ಟವಾಗಿ ಬರೆಯಬಹುದೇ?"
+                ),
+                is_handwritten_override=li_hw,
+                needs_human_review=True,
+                confidence_level=lookup_confidence_level(field_confs, "lock_in_months", "lock_in_scope"),
+            )
+        )
+    elif lock_in_months is not None and lock_in_months > 0 and lock_in_scope == LockInScope.TENANT_ONLY:
+        findings.append(
+            Finding(
+                id="lease-lock-in-one-sided",
+                category=FindingCategory.WALK_AWAY_TRAP,
+                is_omission=False,
+                title_en=f"One-Sided Lock-In ({lock_in_months} Months)",
+                title_kn=f"ಏಕಪಕ್ಷೀಯ ಲಾಕ್-ಇನ್ ({lock_in_months} ತಿಂಗಳು)",
+                summary_en=(
+                    f"You appear locked in for {lock_in_months} months, without the same "
+                    "restriction stated for the landlord."
+                ),
+                summary_kn=(
+                    f"ನೀವು {lock_in_months} ತಿಂಗಳು ಬದ್ಧರಾಗಿದ್ದೀರಿ, ಆದರೆ ಮಾಲೀಕರಿಗೆ ಅದೇ ಮಿತಿ ತಿಳಿಸಿಲ್ಲ."
+                ),
+                explanation_en=(
+                    f"A tenant-only {lock_in_months}-month lock-in restricts your ability to leave "
+                    f"without risking rent or deposit penalties.{li_window_en} Ask to make the "
+                    "lock-in mutual (so you also have security during that period) or reduce it."
+                ),
+                explanation_kn=(
+                    f"ಕೇವಲ ಬಾಡಿಗೆದಾರರಿಗೆ {lock_in_months} ತಿಂಗಳ ಲಾಕ್-ಇನ್ ಇದ್ದರೆ ಬೇಗ ಖಾಲಿ ಮಾಡುವಾಗ "
+                    f"ಠೇವಣಿ ಅಥವಾ ಬಾಡಿಗೆ ನಷ್ಟದ ಅಪಾಯವಿರುತ್ತದೆ.{li_window_kn} ಲಾಕ್-ಇನ್ ಅವಧಿಯನ್ನು "
+                    "ಪರಸ್ಪರಗೊಳಿಸಲು ಅಥವಾ ಕಡಿಮೆ ಮಾಡಲು ಕೇಳಿ."
+                ),
+                page_number=li_page,
+                verbatim_quote=li_quote,
+                bbox=li_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    f"Sir, could we make the {lock_in_months}-month lock-in mutual for both sides "
+                    "so my shop setup investment is also protected?"
+                ),
+                counter_offer_kn=(
+                    f"ಸರ್, ನನ್ನ ಅಂಗಡಿಯ ಹೂಡಿಕೆಗೂ ರಕ್ಷಣೆ ಇರಲು {lock_in_months} ತಿಂಗಳ ಲಾಕ್-ಇನ್ "
+                    "ಅವಧಿಯನ್ನು ಇಬ್ಬರಿಗೂ ಪರಸ್ಪರವಾಗಿ ಅನ್ವಯಿಸುವಂತೆ ಮಾಡಬಹುದೇ?"
+                ),
+                is_handwritten_override=li_hw,
+                needs_human_review=False,
+                confidence_level=lookup_confidence_level(field_confs, "lock_in_months", "lock_in_scope"),
+            )
+        )
+    elif lock_in_months is not None and lock_in_months > 0 and lock_in_scope == LockInScope.LANDLORD_ONLY:
+        findings.append(
+            Finding(
+                id="lease-lock-in-landlord-only",
+                category=FindingCategory.NEGOTIATE,
+                is_omission=False,
+                title_en=f"Landlord-Only Lock-In ({lock_in_months} Months)",
+                title_kn=f"ಮಾಲೀಕರಿಗೆ ಮಾತ್ರ ಲಾಕ್-ಇನ್ ({lock_in_months} ತಿಂಗಳು)",
+                summary_en=(
+                    f"Clause reads as a {lock_in_months}-month lock-in on the landlord only — "
+                    "verify exact wording."
+                ),
+                summary_kn=(
+                    f"{lock_in_months} ತಿಂಗಳ ಲಾಕ್-ಇನ್ ಮಾಲೀಕರಿಗೆ ಮಾತ್ರ ಎಂದು ಕಾಣುತ್ತದೆ — "
+                    "ನಿಖರ ಪದಗಳನ್ನು ಪರಿಶೀಲಿಸಿ."
+                ),
+                explanation_en=(
+                    f"The extracted text indicates a {lock_in_months}-month lock-in binding the "
+                    f"landlord.{li_window_en} Unusual one-sided lock-in terms are often drafted "
+                    "by mistake; verify both copies before signing."
+                ),
+                explanation_kn=(
+                    f"ಈ ಷರತ್ತು ಮಾಲೀಕರಿಗೆ {lock_in_months} ತಿಂಗಳ ಲಾಕ್-ಇನ್ ಎಂದು ಸೂಚಿಸುತ್ತದೆ."
+                    f"{li_window_kn} ಇಂತಹ ಅಸಾಮಾನ್ಯ ಷರತ್ತುಗಳನ್ನು ಸಹಿ ಮಾಡುವ ಮೊದಲು ಪರಿಶೀಲಿಸಿ."
+                ),
+                page_number=li_page,
+                verbatim_quote=li_quote,
+                bbox=li_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    "Sir, let us double-check the lock-in wording so both of us clearly agree "
+                    "on the exit terms."
+                ),
+                counter_offer_kn=(
+                    "ಸರ್, ಇಬ್ಬರಿಗೂ ನಿರ್ಗಮನ ನಿಯಮಗಳು ಸ್ಪಷ್ಟವಾಗಿರಲು ಲಾಕ್-ಇನ್ ಪದಗಳನ್ನು ಮತ್ತೊಮ್ಮೆ "
+                    "ಪರಿಶೀಲಿಸೋಣವೇ?"
+                ),
+                is_handwritten_override=li_hw,
+                needs_human_review=True,
+                confidence_level=lookup_confidence_level(field_confs, "lock_in_months", "lock_in_scope"),
+            )
+        )
+    elif lock_in_months is not None and lock_in_months > 0 and lock_in_scope == LockInScope.MUTUAL:
+        is_long = lock_in_months >= 6
+        findings.append(
+            Finding(
+                id="lease-long-lock-in" if is_long else "lease-lock-in-period",
+                category=FindingCategory.NEGOTIATE,
+                is_omission=False,
+                title_en=(
+                    f"Long Mutual Lock-In ({lock_in_months} Months)"
+                    if is_long
+                    else f"Mutual Lock-In Period ({lock_in_months} Months)"
+                ),
+                title_kn=(
+                    f"ದೀರ್ಘ ಪರಸ್ಪರ ಲಾಕ್-ಇನ್ ({lock_in_months} ತಿಂಗಳು)"
+                    if is_long
+                    else f"ಪರಸ್ಪರ ಲಾಕ್-ಇನ್ ಅವಧಿ ({lock_in_months} ತಿಂಗಳು)"
+                ),
+                summary_en=(
+                    f"Both parties are locked in for {lock_in_months} months "
+                    f"(separate from the {extraction.lease_term_months}-month lease tenure)."
+                ),
+                summary_kn=(
+                    f"ಇಬ್ಬರೂ {lock_in_months} ತಿಂಗಳು ಲಾಕ್-ಇನ್ ಅವಧಿಗೆ ಬದ್ಧರಾಗಿದ್ದಾರೆ "
+                    f"(ಒಟ್ಟು ಒಪ್ಪಂದ {extraction.lease_term_months} ತಿಂಗಳು)."
+                ),
+                explanation_en=(
+                    f"Neither side can terminate early without penalty during the "
+                    f"{lock_in_months}-month mutual lock-in.{li_window_en} "
+                    + (
+                        "For a short commercial lease, consider reducing the lock-in to 3 months."
+                        if is_long
+                        else "Confirm the start date and notice period that applies after lock-in ends."
+                    )
+                ),
+                explanation_kn=(
+                    f"{lock_in_months} ತಿಂಗಳ ಪರಸ್ಪರ ಲಾಕ್-ಇನ್ ಅವಧಿಯಲ್ಲಿ ಯಾರೂ ದಂಡವಿಲ್ಲದೆ ಬೇಗ "
+                    f"ಒಪ್ಪಂದ ರದ್ದುಪಡಿಸುವಂತಿಲ್ಲ.{li_window_kn} "
+                    + (
+                        "ಸಣ್ಣ ಅಂಗಡಿ ಒಪ್ಪಂದಕ್ಕೆ 3 ತಿಂಗಳ ಲಾಕ್-ಇನ್ ಹೆಚ್ಚು ಸುಲಭವಾಗಬಹುದು."
+                        if is_long
+                        else "ಲಾಕ್-ಇನ್ ಮುಗಿದ ನಂತರ ಅನ್ವಯಿಸುವ ನೋಟಿಸ್ ಅವಧಿಯನ್ನು ದೃಢಪಡಿಸಿ."
+                    )
+                ),
+                page_number=li_page,
+                verbatim_quote=li_quote,
+                bbox=li_bbox,
+                statutory_ref=None,
+                counter_offer_en=(
+                    f"Sir, could we keep the mutual lock-in period at 3 months instead of "
+                    f"{lock_in_months} months while we stabilize the shop?"
+                    if is_long
+                    else "Sir, could we confirm the exact lock-in start/end dates and post-lock-in notice period?"
+                ),
+                counter_offer_kn=(
+                    f"ಸರ್, ಅಂಗಡಿ ವ್ಯಾಪಾರ ಸ್ಥಿರವಾಗುವವರೆಗೆ ಪರಸ್ಪರ ಲಾಕ್-ಇನ್ ಅವಧಿಯನ್ನು "
+                    f"{lock_in_months} ತಿಂಗಳ ಬದಲು 3 ತಿಂಗಳಿಗೆ ಇಡಬಹುದೇ?"
+                    if is_long
+                    else "ಸರ್, ಲಾಕ್-ಇನ್ ಆರಂಭ/ಅಂತ್ಯದ ದಿನಾಂಕ ಮತ್ತು ನಂತರದ ನೋಟಿಸ್ ಅವಧಿಯನ್ನು ದೃಢಪಡಿಸಬಹುದೇ?"
+                ),
+                is_handwritten_override=li_hw,
+                needs_human_review=False,
+                confidence_level=lookup_confidence_level(field_confs, "lock_in_months", "lock_in_scope"),
+            )
+        )
+
+    # ------------------------------------------------------------------
     # 2. Handwritten Numeric Override Traceability Notice
     # ------------------------------------------------------------------
     if cashflow.applied_handwritten_overrides:
@@ -299,26 +572,50 @@ def evaluate_lease(
         fields_en = format_field_list(cashflow.applied_handwritten_overrides, lang="en")
         fields_kn = format_field_list(cashflow.applied_handwritten_overrides, lang="kn")
         page, quote, bbox, _ = _span_fields(extraction, *override_evidence_keys)
-        delta_note_en = ""
-        delta_note_kn = ""
+        delta_parts_en: list[str] = []
+        delta_parts_kn: list[str] = []
         if cashflow.handwritten_rent_delta < 0:
             delta_abs = format_inr(abs(cashflow.handwritten_rent_delta))
-            delta_note_en = (
+            delta_parts_en.append(
                 f" This edit lowers base rent by ₹{delta_abs} below the printed figure "
                 f"(printed ₹{format_inr(cashflow.breakdown.printed_monthly_cost)})."
             )
-            delta_note_kn = (
+            delta_parts_kn.append(
                 f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಬಾಡಿಗೆಯನ್ನು ಮುದ್ರಿತ ಮೊತ್ತಕ್ಕಿಂತ ₹{delta_abs} ಕಡಿಮೆ ಮಾಡುತ್ತದೆ."
             )
         elif cashflow.handwritten_rent_delta > 0:
             delta_abs = format_inr(cashflow.handwritten_rent_delta)
-            delta_note_en = (
+            delta_parts_en.append(
                 f" This edit adds ₹{delta_abs} above the printed base rent "
                 f"(printed ₹{format_inr(cashflow.breakdown.printed_monthly_cost)})."
             )
-            delta_note_kn = (
+            delta_parts_kn.append(
                 f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಬಾಡಿಗೆಗೆ ₹{delta_abs} ಹೆಚ್ಚುವರಿ ಮೊತ್ತವನ್ನು ಸೇರಿಸುತ್ತದೆ."
             )
+        if cashflow.cam_override_delta != 0:
+            cam_dir_en = "increases" if cashflow.cam_override_delta > 0 else "lowers"
+            cam_dir_kn = "ಹೆಚ್ಚಿಸುತ್ತದೆ" if cashflow.cam_override_delta > 0 else "ಕಡಿಮೆ ಮಾಡುತ್ತದೆ"
+            cam_abs = format_inr(abs(cashflow.cam_override_delta))
+            delta_parts_en.append(
+                f" Monthly CAM {cam_dir_en} by ₹{cam_abs} "
+                f"(printed ₹{format_inr(cashflow.printed_cam_monthly)} → ₹{format_inr(cashflow.effective_cam_monthly)})."
+            )
+            delta_parts_kn.append(
+                f" ಮಾಸಿಕ CAM ಶುಲ್ಕವನ್ನು ₹{cam_abs} {cam_dir_kn}."
+            )
+        if cashflow.deposit_override_delta != 0:
+            dep_dir_en = "increases" if cashflow.deposit_override_delta > 0 else "lowers"
+            dep_dir_kn = "ಹೆಚ್ಚಿಸುತ್ತದೆ" if cashflow.deposit_override_delta > 0 else "ಕಡಿಮೆ ಮಾಡುತ್ತದೆ"
+            dep_abs = format_inr(abs(cashflow.deposit_override_delta))
+            delta_parts_en.append(
+                f" Refundable security deposit {dep_dir_en} by ₹{dep_abs} "
+                f"(printed ₹{format_inr(cashflow.printed_security_deposit)} → ₹{format_inr(cashflow.effective_security_deposit)})."
+            )
+            delta_parts_kn.append(
+                f" ಭದ್ರತಾ ಠೇವಣಿಯನ್ನು ₹{dep_abs} {dep_dir_kn}."
+            )
+        delta_note_en = "".join(delta_parts_en)
+        delta_note_kn = "".join(delta_parts_kn)
         findings.append(
             Finding(
                 id="lease-handwritten-override",
@@ -352,6 +649,9 @@ def evaluate_lease(
                 ),
                 is_handwritten_override=True,
                 needs_human_review=True,
+                confidence_level=lookup_confidence_level(
+                    field_confs, *cashflow.applied_handwritten_overrides
+                ),
             )
         )
 

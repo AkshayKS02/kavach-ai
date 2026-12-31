@@ -25,10 +25,12 @@ from app.rules.models import (
     EvidenceSpan,
     GstTreatment,
     LeaseExtraction,
+    LockInScope,
     PaymentTrigger,
+    RawFieldConfidence,
     SupplierQuoteExtraction,
 )
-from app.schemas import DocType, validate_normalized_bbox
+from app.schemas import ConfidenceLevel, DocType, validate_normalized_bbox
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +82,16 @@ class _EvidenceItem(BaseModel):
     handwritten_value: Optional[str] = None
 
 
+class _FieldConfidenceItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    field_name: str
+    level: ConfidenceLevel = ConfidenceLevel.MEDIUM
+    is_handwritten: bool = False
+    is_ambiguous: bool = False
+    note: Optional[str] = None
+
+
 class _GeminiLeasePayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -93,6 +105,11 @@ class _GeminiLeasePayload(BaseModel):
     gst_treatment: GstTreatment = GstTreatment.UNSPECIFIED
     gst_rate: Optional[float] = Field(default=None, ge=0, le=1)
     lease_term_months: int = Field(default=11, ge=1)
+    lock_in_months: Optional[int] = Field(default=None, ge=0)
+    lock_in_scope: LockInScope = LockInScope.UNKNOWN
+    lock_in_start_description: Optional[str] = None
+    lock_in_end_description: Optional[str] = None
+    lock_in_is_ambiguous: Optional[bool] = None
     unilateral_deposit_forfeiture: Optional[bool] = None
     arbitrary_eviction_without_cause: Optional[bool] = None
     uncapped_maintenance_pass_through: Optional[bool] = None
@@ -101,6 +118,7 @@ class _GeminiLeasePayload(BaseModel):
     has_repair_split_terms: Optional[bool] = None
     handwritten_overrides: list[_OverrideItem] = Field(default_factory=list)
     evidence: list[_EvidenceItem] = Field(default_factory=list)
+    field_confidences: list[_FieldConfidenceItem] = Field(default_factory=list)
 
 
 class _GeminiQuotePayload(BaseModel):
@@ -124,6 +142,7 @@ class _GeminiQuotePayload(BaseModel):
     supplier_activity_type: EnterpriseActivity = EnterpriseActivity.UNKNOWN
     handwritten_overrides: list[_OverrideItem] = Field(default_factory=list)
     evidence: list[_EvidenceItem] = Field(default_factory=list)
+    field_confidences: list[_FieldConfidenceItem] = Field(default_factory=list)
 
 
 _LEASE_PROMPT = (
@@ -134,12 +153,21 @@ _LEASE_PROMPT = (
     "- If a handwritten edit overrides a printed amount, add an entry in handwritten_overrides "
     "with field_name and the handwritten numeric value, and set is_handwritten_override=true "
     "in its evidence item along with printed_value and handwritten_value.\n"
+    "- Lock-in period is STRICTLY DISTINCT from lease_term_months (total lease duration). "
+    "NEVER infer lock_in_months from lease_term_months. If no lock-in clause is stated, "
+    "leave lock_in_months=null, lock_in_scope='unknown', lock_in_start_description=null, "
+    "lock_in_end_description=null, lock_in_is_ambiguous=null. If a lock-in clause appears "
+    "but duration, start/end window, or who it binds is unclear or contradictory, set "
+    "lock_in_is_ambiguous=true and do NOT invent legal interpretations.\n"
     "- Use null for any field not clearly stated (never guess gst_treatment, refund days, "
-    "BESCOM sub-meter terms, or repair split).\n"
+    "BESCOM sub-meter terms, lock-in period, or repair split).\n"
     "- Provide verbatim_quote, 1-based page_number, and normalized bbox "
     "[y_min, x_min, y_max, x_max] in 0..1000 for evidence items keyed by clause name "
-    "(e.g., deposit, deposit_forfeiture, rent, escalation, eviction, maintenance, gst, "
-    "electricity, repairs, deposit_refund)."
+    "(e.g., deposit, deposit_forfeiture, rent, escalation, eviction, lock_in, maintenance, "
+    "gst, electricity, repairs, deposit_refund).\n"
+    "- Populate field_confidences with categorical level ('high', 'medium', 'low', or "
+    "'missing'), is_handwritten, and is_ambiguous for extracted fields. Never mark missing "
+    "fields as 'high'."
 )
 
 _QUOTE_PROMPT = (
@@ -159,7 +187,10 @@ _QUOTE_PROMPT = (
     "return 'unknown'.\n"
     "- Provide verbatim_quote, 1-based page_number, and normalized bbox "
     "[y_min, x_min, y_max, x_max] in 0..1000 for evidence items keyed by clause name "
-    "(e.g., payment_terms, gst, price, advance, delivery, returns)."
+    "(e.g., payment_terms, gst, price, advance, delivery, returns).\n"
+    "- Populate field_confidences with categorical level ('high', 'medium', 'low', or "
+    "'missing'), is_handwritten, and is_ambiguous for extracted fields. Never mark missing "
+    "fields as 'high'."
 )
 
 
@@ -225,6 +256,24 @@ def _sanitize_overrides(
     return overrides
 
 
+def _sanitize_field_confidences(
+    items: list[_FieldConfidenceItem],
+) -> dict[str, RawFieldConfidence]:
+    result: dict[str, RawFieldConfidence] = {}
+    for item in items:
+        name = item.field_name.strip()
+        if not name:
+            continue
+        note = item.note.strip() if item.note else None
+        result[name] = RawFieldConfidence(
+            level=item.level,
+            is_handwritten=bool(item.is_handwritten),
+            is_ambiguous=bool(item.is_ambiguous),
+            note=note or None,
+        )
+    return result
+
+
 def _convert_lease_payload(payload: _GeminiLeasePayload, max_page: int) -> ExtractionResult:
     data = LeaseExtraction(
         base_monthly_rent=payload.base_monthly_rent,
@@ -236,6 +285,11 @@ def _convert_lease_payload(payload: _GeminiLeasePayload, max_page: int) -> Extra
         gst_treatment=payload.gst_treatment,
         gst_rate=payload.gst_rate,
         lease_term_months=payload.lease_term_months,
+        lock_in_months=payload.lock_in_months,
+        lock_in_scope=payload.lock_in_scope,
+        lock_in_start_description=(payload.lock_in_start_description or "").strip() or None,
+        lock_in_end_description=(payload.lock_in_end_description or "").strip() or None,
+        lock_in_is_ambiguous=payload.lock_in_is_ambiguous,
         unilateral_deposit_forfeiture=payload.unilateral_deposit_forfeiture,
         arbitrary_eviction_without_cause=payload.arbitrary_eviction_without_cause,
         uncapped_maintenance_pass_through=payload.uncapped_maintenance_pass_through,
@@ -247,6 +301,7 @@ def _convert_lease_payload(payload: _GeminiLeasePayload, max_page: int) -> Extra
             _ALLOWED_LEASE_OVERRIDES,
         ),
         evidence=_sanitize_evidence(payload.evidence, max_page=max_page),
+        field_confidences=_sanitize_field_confidences(payload.field_confidences),
     )
     title = payload.title.strip() or "Commercial Shop Lease"
     return ExtractionResult(title=title, data=data, is_mock=False)
@@ -274,6 +329,7 @@ def _convert_quote_payload(payload: _GeminiQuotePayload, max_page: int) -> Extra
             _ALLOWED_QUOTE_OVERRIDES,
         ),
         evidence=_sanitize_evidence(payload.evidence, max_page=max_page),
+        field_confidences=_sanitize_field_confidences(payload.field_confidences),
     )
     title = payload.title.strip() or "Supplier Quote"
     return ExtractionResult(title=title, data=data, is_mock=False)
@@ -335,6 +391,14 @@ def _mock_lease_extraction(num_pages: int) -> ExtractionResult:
             # Note: 'electricity'/'bescom', 'repairs'/'maintenance', and 'gst' are
             # intentionally left absent so unanchored omissions return null page/quote/bbox.
         },
+        field_confidences={
+            "base_monthly_rent": RawFieldConfidence(level=ConfidenceLevel.MEDIUM, is_handwritten=True),
+            "cam_monthly": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "security_deposit": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "annual_escalation_pct": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "eviction_notice_days": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "lease_term_months": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+        },
     )
     return ExtractionResult(
         title="Jayanagar Bakery Shop Lease",
@@ -372,6 +436,14 @@ def _mock_quote_extraction(num_pages: int) -> ExtractionResult:
                 bbox=[440, 62, 600, 938],
             ),
             # Note: 'gst' and 'returns' intentionally absent for null omission anchors.
+        },
+        field_confidences={
+            "quoted_amount": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "freight_or_packing_fee": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "payment_days": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "has_written_agreement": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "payment_trigger": RawFieldConfidence(level=ConfidenceLevel.HIGH),
+            "user_role": RawFieldConfidence(level=ConfidenceLevel.MEDIUM),
         },
     )
     return ExtractionResult(

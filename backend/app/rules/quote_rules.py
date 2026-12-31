@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Literal, Optional
 
 from app.rules.cashflow import calculate_quote_cashflow
+from app.rules.confidence import build_field_confidences, lookup_confidence_level
 from app.rules.formatting import format_inr
 from app.rules.localization import (
     activity_label,
@@ -226,6 +227,7 @@ def evaluate_supplier_quote(
     """Evaluate a B2B supplier quote or PO deterministically."""
     quote_cashflow = calculate_quote_cashflow(extraction)
     cost_breakdown = quote_cashflow.breakdown
+    field_confs = build_field_confidences(extraction)
     findings: list[Finding] = []
 
     eligibility, eligibility_reason, eligibility_reason_kn = _classify_supplier_eligibility(
@@ -930,26 +932,40 @@ def evaluate_supplier_quote(
         fields_en = format_field_list(quote_cashflow.applied_handwritten_overrides, lang="en")
         fields_kn = format_field_list(quote_cashflow.applied_handwritten_overrides, lang="kn")
         hw_page, hw_quote, hw_bbox, _ = _span_fields(extraction, *override_evidence_keys)
-        delta_note_en = ""
-        delta_note_kn = ""
+        delta_parts_en: list[str] = []
+        delta_parts_kn: list[str] = []
         if quote_cashflow.handwritten_base_delta < 0:
             delta_abs = format_inr(abs(quote_cashflow.handwritten_base_delta))
-            delta_note_en = (
+            delta_parts_en.append(
                 f" This edit lowers the quoted base by ₹{delta_abs} below the printed figure "
                 f"(printed ₹{format_inr(quote_cashflow.breakdown.printed_monthly_cost)})."
             )
-            delta_note_kn = (
+            delta_parts_kn.append(
                 f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಮೊತ್ತವನ್ನು ಮುದ್ರಿತ ಮೊತ್ತಕ್ಕಿಂತ ₹{delta_abs} ಕಡಿಮೆ ಮಾಡುತ್ತದೆ."
             )
         elif quote_cashflow.handwritten_base_delta > 0:
             delta_abs = format_inr(quote_cashflow.handwritten_base_delta)
-            delta_note_en = (
+            delta_parts_en.append(
                 f" This edit adds ₹{delta_abs} above the printed base "
                 f"(printed ₹{format_inr(quote_cashflow.breakdown.printed_monthly_cost)})."
             )
-            delta_note_kn = (
+            delta_parts_kn.append(
                 f" ಈ ಬದಲಾವಣೆಯು ಮೂಲ ಮೊತ್ತಕ್ಕೆ ₹{delta_abs} ಹೆಚ್ಚುವರಿ ಮೊತ್ತವನ್ನು ಸೇರಿಸುತ್ತದೆ."
             )
+        if quote_cashflow.freight_override_delta != 0:
+            fr_dir_en = "increases" if quote_cashflow.freight_override_delta > 0 else "lowers"
+            fr_dir_kn = "ಹೆಚ್ಚಿಸುತ್ತದೆ" if quote_cashflow.freight_override_delta > 0 else "ಕಡಿಮೆ ಮಾಡುತ್ತದೆ"
+            fr_abs = format_inr(abs(quote_cashflow.freight_override_delta))
+            delta_parts_en.append(
+                f" Freight/packing {fr_dir_en} by ₹{fr_abs} "
+                f"(printed ₹{format_inr(quote_cashflow.printed_freight_or_packing_fee)} → "
+                f"₹{format_inr(quote_cashflow.effective_freight_or_packing_fee)})."
+            )
+            delta_parts_kn.append(
+                f" ಸಾಗಾಟ/ಪ್ಯಾಕಿಂಗ್ ಶುಲ್ಕವನ್ನು ₹{fr_abs} {fr_dir_kn}."
+            )
+        delta_note_en = "".join(delta_parts_en)
+        delta_note_kn = "".join(delta_parts_kn)
         findings.append(
             Finding(
                 id="quote-handwritten-override",
@@ -983,6 +999,9 @@ def evaluate_supplier_quote(
                 ),
                 is_handwritten_override=True,
                 needs_human_review=True,
+                confidence_level=lookup_confidence_level(
+                    field_confs, *quote_cashflow.applied_handwritten_overrides
+                ),
             )
         )
 

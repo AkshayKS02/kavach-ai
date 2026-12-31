@@ -32,10 +32,41 @@ from app.schemas import (
     BusinessProfile,
     CostBreakdown,
     DocType,
+    FieldConfidence,
     Finding,
     ScanReport,
     ScanSummary,
 )
+
+# Zero-migration persistence envelope key inside `scans.cost_breakdown` JSONB
+# so `ScanReport.field_confidences` survives reloads on both SQLite and live
+# Supabase without altering the production table schema. Stripped on read before
+# validating `CostBreakdown` (extra="forbid").
+_FIELD_CONFIDENCES_ENVELOPE_KEY = "_field_confidences"
+
+
+def _encode_cost_breakdown_envelope(report: ScanReport) -> dict[str, Any]:
+    payload = report.cost_breakdown.model_dump(mode="json")
+    if report.field_confidences:
+        payload[_FIELD_CONFIDENCES_ENVELOPE_KEY] = [
+            fc.model_dump(mode="json") for fc in report.field_confidences
+        ]
+    return payload
+
+
+def _decode_cost_breakdown_envelope(raw: Any) -> tuple[CostBreakdown, list[FieldConfidence]]:
+    if isinstance(raw, str):
+        parsed: dict[str, Any] = json.loads(raw)
+    elif isinstance(raw, dict):
+        parsed = dict(raw)
+    else:
+        raise ValueError("cost_breakdown must be a JSON object")
+    raw_confs = parsed.pop(_FIELD_CONFIDENCES_ENVELOPE_KEY, None)
+    cost_breakdown = CostBreakdown.model_validate(parsed)
+    field_confidences: list[FieldConfidence] = []
+    if isinstance(raw_confs, list):
+        field_confidences = [FieldConfidence.model_validate(item) for item in raw_confs]
+    return cost_breakdown, field_confidences
 
 logger = logging.getLogger(__name__)
 
@@ -463,7 +494,7 @@ class LocalScanStore:
                         summary_key,
                         report.audio_summary_text_en,
                         report.audio_summary_text_kn,
-                        report.cost_breakdown.model_dump_json(),
+                        json.dumps(_encode_cost_breakdown_envelope(report)),
                         json.dumps([f.model_dump(mode="json") for f in stored_findings]),
                         summary.walk_away_count,
                         summary.missing_count,
@@ -566,6 +597,7 @@ class LocalScanStore:
             )
             resolved_findings.append(finding.model_copy(update={"audio_url": resolved_url}))
 
+        cost_breakdown, field_confidences = _decode_cost_breakdown_envelope(row["cost_breakdown"])
         return ScanReport(
             id=row["id"],
             device_id=row["device_id"],
@@ -584,8 +616,9 @@ class LocalScanStore:
             ),
             audio_summary_text_en=row["audio_summary_text_en"],
             audio_summary_text_kn=row["audio_summary_text_kn"],
-            cost_breakdown=CostBreakdown.model_validate_json(row["cost_breakdown"]),
+            cost_breakdown=cost_breakdown,
             findings=resolved_findings,
+            field_confidences=field_confidences,
         )
 
     def _row_to_device(self, row: sqlite3.Row) -> DeviceRecord:
@@ -808,7 +841,7 @@ class SupabaseScanStore:
                 "audio_summary_url": summary_key,
                 "audio_summary_text_en": report.audio_summary_text_en,
                 "audio_summary_text_kn": report.audio_summary_text_kn,
-                "cost_breakdown": report.cost_breakdown.model_dump(mode="json"),
+                "cost_breakdown": _encode_cost_breakdown_envelope(report),
                 "findings": [f.model_dump(mode="json") for f in stored_findings],
                 "walk_away_count": summary.walk_away_count,
                 "missing_count": summary.missing_count,
@@ -905,6 +938,7 @@ class SupabaseScanStore:
             resolved_url = self._signed_url(AUDIO_BUCKET, audio_key) if audio_key else None
             resolved_findings.append(finding.model_copy(update={"audio_url": resolved_url}))
 
+        cost_breakdown, field_confidences = _decode_cost_breakdown_envelope(row["cost_breakdown"])
         return ScanReport(
             id=row["id"],
             device_id=row["device_id"],
@@ -916,8 +950,9 @@ class SupabaseScanStore:
             audio_summary_url=summary_url,
             audio_summary_text_en=row.get("audio_summary_text_en") or "",
             audio_summary_text_kn=row.get("audio_summary_text_kn") or "",
-            cost_breakdown=CostBreakdown.model_validate(row["cost_breakdown"]),
+            cost_breakdown=cost_breakdown,
             findings=resolved_findings,
+            field_confidences=field_confidences,
         )
 
     def _dict_to_device(self, row: dict[str, Any]) -> DeviceRecord:

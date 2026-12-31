@@ -12,7 +12,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.schemas import validate_normalized_bbox
+from app.schemas import ConfidenceLevel, validate_normalized_bbox
 
 
 class GstTreatment(str, Enum):
@@ -49,6 +49,24 @@ class PaymentTrigger(str, Enum):
     INVOICE_DATE = "invoice_date"
     DELIVERY_DATE = "delivery_date"
     UNSPECIFIED = "unspecified"
+
+
+class LockInScope(str, Enum):
+    TENANT_ONLY = "tenant_only"
+    LANDLORD_ONLY = "landlord_only"
+    MUTUAL = "mutual"
+    UNKNOWN = "unknown"
+
+
+class RawFieldConfidence(BaseModel):
+    """Extractor-reported confidence signal prior to deterministic normalization."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    level: ConfidenceLevel = ConfidenceLevel.MEDIUM
+    is_handwritten: bool = False
+    is_ambiguous: bool = False
+    note: Optional[str] = None
 
 
 class EvidenceSpan(BaseModel):
@@ -94,6 +112,13 @@ class LeaseExtraction(BaseModel):
     gst_rate: Optional[float] = Field(default=None, ge=0, le=1)
     lease_term_months: int = Field(default=11, gt=0)
 
+    # Distinct from lease_term_months — NEVER infer lock-in from lease duration.
+    lock_in_months: Optional[int] = Field(default=None, ge=0)
+    lock_in_scope: LockInScope = LockInScope.UNKNOWN
+    lock_in_start_description: Optional[str] = None
+    lock_in_end_description: Optional[str] = None
+    lock_in_is_ambiguous: Optional[bool] = None
+
     # Clause presence / trap indicators (None = unknown / silent in document)
     unilateral_deposit_forfeiture: Optional[bool] = None
     arbitrary_eviction_without_cause: Optional[bool] = None
@@ -108,6 +133,9 @@ class LeaseExtraction(BaseModel):
 
     # Grounding spans keyed by field/rule name (e.g., "deposit", "escalation", "eviction").
     evidence: dict[str, EvidenceSpan] = Field(default_factory=dict)
+
+    # Optional raw extraction confidence signals keyed by field name.
+    field_confidences: dict[str, RawFieldConfidence] = Field(default_factory=dict)
 
     @field_validator("base_monthly_rent", "cam_monthly", "security_deposit")
     @classmethod
@@ -174,6 +202,9 @@ class SupplierQuoteExtraction(BaseModel):
 
     # Grounding spans keyed by clause name (e.g., "payment_terms", "gst", "advance").
     evidence: dict[str, EvidenceSpan] = Field(default_factory=dict)
+
+    # Optional raw extraction confidence signals keyed by field name.
+    field_confidences: dict[str, RawFieldConfidence] = Field(default_factory=dict)
 
     @field_validator("quoted_amount", "freight_or_packing_fee")
     @classmethod

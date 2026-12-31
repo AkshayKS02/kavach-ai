@@ -43,6 +43,7 @@ from app.rate_limit import (
     RateLimitUnavailableError,
     create_rate_limiter,
 )
+from app.rules.confidence import build_field_confidences
 from app.rules.formatting import format_inr
 from app.rules.lease_rules import evaluate_lease
 from app.rules.models import LeaseExtraction, SupplierQuoteExtraction
@@ -661,6 +662,8 @@ def create_app(
                 business_profile=business_profile,
             )
 
+        field_confidences = build_field_confidences(extracted.data)
+
         summary_en, summary_kn = _build_audio_summary_text(
             doc_type=doc_type,
             title=extracted.title,
@@ -703,6 +706,7 @@ def create_app(
             audio_summary_text_kn=summary_kn,
             cost_breakdown=cost_breakdown,
             findings=findings,
+            field_confidences=field_confidences,
         )
 
         base_url = str(request.base_url).rstrip("/")
