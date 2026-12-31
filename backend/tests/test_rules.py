@@ -818,3 +818,92 @@ def test_canonical_status_badge_policy() -> None:
         ).status_badge
         == StatusBadge.CRITICAL
     )
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        BusinessProfile.UDYAM_MICRO,
+        BusinessProfile.UDYAM_SMALL,
+        BusinessProfile.UDYAM_MEDIUM,
+        BusinessProfile.TRADER_UNREGISTERED,
+    ],
+)
+def test_ambiguous_default_user_role_requires_human_review(profile: BusinessProfile) -> None:
+    # Omitting user_role defaults to UNKNOWN and must NOT assume buyer or supplier issuer.
+    quote = SupplierQuoteExtraction(
+        quoted_amount=50000.0,
+        payment_days=90,
+        has_written_agreement=True,
+        supplier_udyam_registered=True,
+        supplier_enterprise_tier=EnterpriseTier.MICRO,
+        supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+    )
+    assert quote.user_role == CounterpartyRole.UNKNOWN
+    findings, _ = evaluate_supplier_quote(quote, profile)
+    pmt = next(f for f in findings if f.id == "quote-payment-over-45-review")
+    assert pmt.needs_human_review is True
+    assert pmt.category == FindingCategory.WALK_AWAY_TRAP
+
+
+def test_explicit_buyer_role_evaluates_supplier_metadata_independently() -> None:
+    # Supplier-issued quote or buyer-issued PO with explicit BUYER role:
+    # qualifying micro supplier must still trigger walk-away trap even for medium/unregistered buyer.
+    for buyer_profile in (BusinessProfile.UDYAM_MEDIUM, BusinessProfile.TRADER_UNREGISTERED):
+        quote = _clean_quote(
+            payment_days=90,
+            has_written_agreement=True,
+            user_role=CounterpartyRole.BUYER,
+            supplier_udyam_registered=True,
+            supplier_enterprise_tier=EnterpriseTier.MICRO,
+            supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+        )
+        findings, _ = evaluate_supplier_quote(quote, buyer_profile)
+        pmt = next(f for f in findings if f.id == "quote-payment-over-45-days")
+        assert pmt.category == FindingCategory.WALK_AWAY_TRAP
+        assert pmt.needs_human_review is False
+
+
+def test_explicit_supplier_role_preserves_supplier_eligibility_rules() -> None:
+    # Medium or unregistered supplier profile must remain non-qualifying (no MSMED trap).
+    for non_qual in (BusinessProfile.UDYAM_MEDIUM, BusinessProfile.TRADER_UNREGISTERED):
+        quote = _clean_quote(
+            payment_days=90,
+            has_written_agreement=True,
+            user_role=CounterpartyRole.SUPPLIER,
+            supplier_udyam_registered=False,
+            supplier_enterprise_tier=EnterpriseTier.UNREGISTERED,
+            supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+        )
+        findings, _ = evaluate_supplier_quote(quote, non_qual)
+        assert not any(f.id == "quote-payment-over-45-days" for f in findings)
+        assert any(f.id == "quote-payment-long-commercial" for f in findings)
+
+    # Qualifying micro manufacturer with unconfirmed doc registration -> needs_human_review.
+    unconfirmed = _clean_quote(
+        payment_days=90,
+        has_written_agreement=True,
+        user_role=CounterpartyRole.SUPPLIER,
+        supplier_udyam_registered=None,
+        supplier_enterprise_tier=EnterpriseTier.MICRO,
+        supplier_activity_type=EnterpriseActivity.MANUFACTURER,
+    )
+    unconf_findings, _ = evaluate_supplier_quote(unconfirmed, BusinessProfile.UDYAM_MICRO)
+    pmt = next(f for f in unconf_findings if f.id == "quote-payment-over-45-review")
+    assert pmt.needs_human_review is True
+
+
+def test_buyer_issued_po_with_explicit_buyer_identity() -> None:
+    # Buyer-issued PO addressed to an unverified supplier -> evaluates supplier side only.
+    po = _clean_quote(
+        quoted_amount=40000.0,
+        payment_days=60,
+        has_written_agreement=True,
+        user_role=CounterpartyRole.BUYER,
+        supplier_udyam_registered=None,
+        supplier_enterprise_tier=EnterpriseTier.UNKNOWN,
+        supplier_activity_type=EnterpriseActivity.UNKNOWN,
+    )
+    findings, _ = evaluate_supplier_quote(po, BusinessProfile.UDYAM_MICRO)
+    pmt = next(f for f in findings if f.id == "quote-payment-over-45-review")
+    assert pmt.needs_human_review is True

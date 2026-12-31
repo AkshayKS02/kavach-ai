@@ -164,7 +164,7 @@ class SupplierQuoteExtraction(BaseModel):
 
     # Explicit role & SUPPLIER eligibility metadata.
     # Never derive supplier eligibility solely from the buyer's business_profile.
-    user_role: CounterpartyRole = CounterpartyRole.BUYER
+    user_role: CounterpartyRole = CounterpartyRole.UNKNOWN
     supplier_udyam_registered: Optional[bool] = None
     supplier_enterprise_tier: EnterpriseTier = EnterpriseTier.UNKNOWN
     supplier_activity_type: EnterpriseActivity = EnterpriseActivity.UNKNOWN

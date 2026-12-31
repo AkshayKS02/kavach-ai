@@ -5,7 +5,8 @@ from __future__ import annotations
 from pydantic import ValidationError
 import pytest
 
-from app.extractor import _GeminiLeasePayload, _GeminiQuotePayload
+from app.extractor import _GeminiLeasePayload, _GeminiQuotePayload, _QUOTE_PROMPT
+from app.rules.models import CounterpartyRole, SupplierQuoteExtraction
 
 
 def _find_key_recursive(obj: object, target_key: str) -> list[object]:
@@ -59,3 +60,18 @@ def test_lease_term_months_rejects_zero() -> None:
 def test_lease_term_months_accepts_one() -> None:
     payload = _GeminiLeasePayload(base_monthly_rent=25000.0, lease_term_months=1)
     assert payload.lease_term_months == 1
+
+
+def test_user_role_defaults_to_unknown_and_preserves_enum_values() -> None:
+    assert [r.value for r in CounterpartyRole] == ["buyer", "supplier", "unknown"]
+    assert _GeminiQuotePayload(quoted_amount=1000.0).user_role == CounterpartyRole.UNKNOWN
+    assert SupplierQuoteExtraction(quoted_amount=1000.0).user_role == CounterpartyRole.UNKNOWN
+
+
+def test_quote_prompt_clarifies_user_role_interpretation() -> None:
+    lower = _QUOTE_PROMPT.lower()
+    assert "user_role" in lower
+    assert "app user" in lower
+    assert "issuer" in lower
+    assert "unknown" in lower
+    assert "explicit evidence" in lower

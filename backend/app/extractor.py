@@ -118,7 +118,7 @@ class _GeminiQuotePayload(BaseModel):
     is_advance_non_refundable: Optional[bool] = None
     delivery_sla_days: Optional[int] = Field(default=None, ge=0)
     damaged_return_window_days: Optional[int] = Field(default=None, ge=0)
-    user_role: CounterpartyRole = CounterpartyRole.BUYER
+    user_role: CounterpartyRole = CounterpartyRole.UNKNOWN
     supplier_udyam_registered: Optional[bool] = None
     supplier_enterprise_tier: EnterpriseTier = EnterpriseTier.UNKNOWN
     supplier_activity_type: EnterpriseActivity = EnterpriseActivity.UNKNOWN
@@ -152,6 +152,11 @@ _QUOTE_PROMPT = (
     "- Use null / unknown for missing or ambiguous fields — do NOT assume Udyam registration, "
     "enterprise tier (micro/small/medium), or manufacturer/service vs pure trader status "
     "unless explicitly printed on the document.\n"
+    "- user_role means the Kavach app user's role ('buyer', 'supplier', or 'unknown'). "
+    "Do NOT infer app-user identity from the document issuer: a supplier-issued quotation "
+    "addressed to a buyer does not establish who uploaded it. Only return 'buyer' or "
+    "'supplier' when supported by explicit evidence identifying the app user; otherwise "
+    "return 'unknown'.\n"
     "- Provide verbatim_quote, 1-based page_number, and normalized bbox "
     "[y_min, x_min, y_max, x_max] in 0..1000 for evidence items keyed by clause name "
     "(e.g., payment_terms, gst, price, advance, delivery, returns)."
