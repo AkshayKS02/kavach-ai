@@ -363,12 +363,27 @@ async function main() {
       );
     });
 
-    // 6. POST /api/legibility and POST /api/scan multipart field contract
+    // 6. POST /api/legibility and POST /api/scan multipart field contract (Expo SDK 58 bytes() part)
     await check('POST /api/legibility and POST /api/scan send required multipart fields without manual Content-Type', async () => {
       const captured = [];
+      const sampleJpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
       const fakeFetch = async (url, init) => {
-        captured.push({ url: String(url), init });
-        if (String(url).endsWith('/api/legibility')) {
+        const urlStr = String(url);
+        if (urlStr.startsWith('file:///')) {
+          if (urlStr.includes('empty')) {
+            return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) };
+          }
+          if (urlStr.includes('missing')) {
+            return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => sampleJpegBytes.slice().buffer,
+          };
+        }
+        captured.push({ url: urlStr, init });
+        if (urlStr.endsWith('/api/legibility')) {
           return {
             ok: true,
             status: 200,
@@ -400,6 +415,14 @@ async function main() {
       const legBody = captured[0].init.body;
       assert.equal(legBody.get('page_number'), '2');
       assert.ok(legBody.has('file'));
+      const legFile = legBody.get('file');
+      assert.equal(legFile.name, 'page-1.jpg');
+      assert.equal(legFile.type, 'image/jpeg');
+      const legBytes =
+        typeof legFile.bytes === 'function'
+          ? new Uint8Array(await legFile.bytes())
+          : new Uint8Array(await legFile.arrayBuffer());
+      assert.deepEqual(Array.from(legBytes), Array.from(sampleJpegBytes));
 
       await client.submitScan({
         files: [
@@ -418,7 +441,97 @@ async function main() {
       assert.equal(scanBody.get('doc_type'), 'supplier_quote');
       assert.equal(scanBody.get('business_profile'), 'udyam_micro');
       assert.equal(scanBody.get('language'), 'kn');
-      assert.equal(scanBody.getAll('files[]').length, 2);
+      const uploadedFiles = scanBody.getAll('files[]');
+      assert.equal(uploadedFiles.length, 2);
+      assert.equal(uploadedFiles[0].name, 'p1.jpg');
+      assert.equal(uploadedFiles[1].name, 'p2.jpg');
+
+      // Verify Expo SDK 58 FormData (_parts) receives { name, type, bytes() } part directly.
+      const OrigFormData = globalThis.FormData;
+      class MockExpoFormData {
+        constructor() {
+          this._parts = [];
+        }
+        append(name, value) {
+          this._parts.push([String(name), value]);
+        }
+        get(name) {
+          const hit = this._parts.find(([k]) => k === name);
+          return hit ? hit[1] : null;
+        }
+        has(name) {
+          return this._parts.some(([k]) => k === name);
+        }
+        getAll(name) {
+          return this._parts.filter(([k]) => k === name).map(([, v]) => v);
+        }
+      }
+      globalThis.FormData = MockExpoFormData;
+      try {
+        await client.checkLegibility(
+          { uri: 'file:///expo.png', name: 'synthetic.png', type: 'image/png' },
+          1
+        );
+        const expoBody = captured[2].init.body;
+        assert.equal(expoBody.get('page_number'), '1');
+        const expoPart = expoBody.get('file');
+        assert.equal(expoPart.name, 'synthetic.png');
+        assert.equal(expoPart.type, 'image/png');
+        assert.equal(typeof expoPart.bytes, 'function');
+        assert.deepEqual(Array.from(await expoPart.bytes()), Array.from(sampleJpegBytes));
+      } finally {
+        globalThis.FormData = OrigFormData;
+      }
+
+      // Empty file must fail fast locally and never be reported as NETWORK_ERROR or uploaded.
+      await assert.rejects(
+        () =>
+          client.checkLegibility(
+            { uri: 'file:///empty.jpg', name: 'empty.jpg', type: 'image/jpeg' },
+            1
+          ),
+        (err) => err instanceof apiMod.ApiError && err.code === 'PARSE_ERROR'
+      );
+
+      // Missing/unreadable file URI must fail fast locally and not report NETWORK_ERROR.
+      await assert.rejects(
+        () =>
+          client.checkLegibility(
+            { uri: 'file:///missing.jpg', name: 'missing.jpg', type: 'image/jpeg' },
+            1
+          ),
+        (err) => err instanceof apiMod.ApiError && err.code === 'PARSE_ERROR'
+      );
+
+      // Local FormData serialization errors must NOT be masked as NETWORK_ERROR.
+      const serializationErrClient = apiMod.createApiClient({
+        baseUrl: 'https://kavach.test',
+        useMock: false,
+        platformOS: 'native',
+        fetchImpl: async (url) => {
+          if (String(url).startsWith('file:///')) {
+            return {
+              ok: true,
+              status: 200,
+              arrayBuffer: async () => sampleJpegBytes.slice().buffer,
+            };
+          }
+          throw new Error('Unsupported FormDataPart implementation');
+        },
+      });
+      await assert.rejects(
+        () =>
+          serializationErrClient.checkLegibility(
+            { uri: 'file:///p1.jpg', name: 'p1.jpg', type: 'image/jpeg' },
+            1
+          ),
+        (err) =>
+          err instanceof apiMod.ApiError &&
+          err.code === 'PARSE_ERROR' &&
+          err.cause instanceof Error &&
+          err.cause.message.includes('Unsupported FormDataPart')
+      );
+      assert.equal(captured.length, 3);
     });
 
     // 7. Error handling: 404, 413, 422, timeout
