@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.0-phase1h",
+  "mode": "synthetic_deterministic_offline",
+  "is_live_llm_benchmark": false,
+  "is_synthetic": true,
+  "case_count": 11,
+  "passed_count": 11,
+  "total_violations": 0,
+  "cases": [
+    {
+      "case_id": "synth-01-handwritten-rent-upward",
+      "category": "handwritten_rent_override",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-handwritten-override"
+      ],
+      "bbox_ious": {
+        "lease-handwritten-override": 1.0
+      },
+      "violations": []
+    },
+    {
+      "case_id": "synth-01b-handwritten-rent-downward",
+      "category": "handwritten_rent_override",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-handwritten-override"
+      ],
+      "bbox_ious": {
+        "lease-handwritten-override": 1.0
+      },
+      "violations": []
+    },
+    {
+      "case_id": "synth-02-missing-repair-responsibility",
+      "category": "missing_repair_responsibility",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-missing-repair-split"
+      ],
+      "bbox_ious": {},
+      "violations": []
+    },
+    {
+      "case_id": "synth-03-cam-override-and-uncapped",
+      "category": "cam_and_maintenance",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-handwritten-override",
+        "lease-uncapped-maintenance"
+      ],
+      "bbox_ious": {
+        "lease-uncapped-maintenance": 1.0
+      },
+      "violations": []
+    },
+    {
+      "case_id": "synth-04-deposit-calculations-and-override",
+      "category": "deposit_calculations",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-handwritten-override",
+        "lease-missing-deposit-refund-timeline"
+      ],
+      "bbox_ious": {},
+      "violations": []
+    },
+    {
+      "case_id": "synth-05a-lock-in-explicit-one-sided",
+      "category": "lease_lock_in",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-lock-in-one-sided"
+      ],
+      "bbox_ious": {
+        "lease-lock-in-one-sided": 1.0
+      },
+      "violations": []
+    },
+    {
+      "case_id": "synth-05b-lock-in-ambiguous",
+      "category": "lease_lock_in",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "lease-ambiguous-lock-in"
+      ],
+      "bbox_ious": {},
+      "violations": []
+    },
+    {
+      "case_id": "synth-05c-lock-in-missing-not-inferred",
+      "category": "lease_lock_in",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [],
+      "bbox_ious": {},
+      "violations": []
+    },
+    {
+      "case_id": "synth-06-quote-payment-terms-net90",
+      "category": "supplier_payment_terms",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "quote-payment-over-45-days"
+      ],
+      "bbox_ious": {
+        "quote-payment-over-45-days": 1.0
+      },
+      "violations": []
+    },
+    {
+      "case_id": "synth-07-quote-missing-return-window",
+      "category": "missing_supplier_return_window",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "quote-missing-damaged-return-window"
+      ],
+      "bbox_ious": {},
+      "violations": []
+    },
+    {
+      "case_id": "synth-08-handwritten-numeric-ambiguity",
+      "category": "handwritten_numeric_ambiguity",
+      "synthetic": true,
+      "passed": true,
+      "finding_ids": [
+        "quote-handwritten-override"
+      ],
+      "bbox_ious": {},
+      "violations": []
+    }
+  ]
+}

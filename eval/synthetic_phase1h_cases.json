@@ -1,0 +1,410 @@
+{
+  "schema_version": "1.0-phase1h",
+  "is_synthetic": true,
+  "notes": "SYNTHETIC DETERMINISTIC RULE/QUALITY FIXTURES ONLY — NOT real user documents and NOT live LLM benchmarks. Stored separately from eval/ground_truth.example.json and eval/results.json.",
+  "cases": [
+    {
+      "case_id": "synth-01-handwritten-rent-upward",
+      "category": "handwritten_rent_override",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 3500,
+        "security_deposit": 250000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "unilateral_deposit_forfeiture": false,
+        "arbitrary_eviction_without_cause": false,
+        "uncapped_maintenance_pass_through": false,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "handwritten_overrides": {"base_monthly_rent": 28000},
+        "evidence": {
+          "rent": {
+            "page_number": 1,
+            "verbatim_quote": "Monthly Rent: Rs. 28,000/- [handwritten over printed Rs. 25,000/-]",
+            "bbox": [180, 60, 260, 920],
+            "is_handwritten_override": true,
+            "printed_value": "25000",
+            "handwritten_value": "28000"
+          }
+        },
+        "field_confidences": {
+          "base_monthly_rent": {"level": "high", "is_handwritten": true}
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "effective_base_amount": 28000,
+        "true_monthly_cost": 34000,
+        "monthly_cash_outflow": 31500,
+        "deposit_opportunity_cost_monthly": 2500
+      },
+      "expected_finding_ids": ["lease-handwritten-override"],
+      "expected_bboxes": {"lease-handwritten-override": [180, 60, 260, 920]},
+      "expected_min_iou": 0.99,
+      "expected_needs_review_fields": ["base_monthly_rent"]
+    },
+    {
+      "case_id": "synth-01b-handwritten-rent-downward",
+      "category": "handwritten_rent_override",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 1000,
+        "security_deposit": 120000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "unilateral_deposit_forfeiture": false,
+        "arbitrary_eviction_without_cause": false,
+        "uncapped_maintenance_pass_through": false,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "handwritten_overrides": {"base_monthly_rent": 22000},
+        "evidence": {
+          "rent": {
+            "page_number": 1,
+            "verbatim_quote": "Monthly Rent: Rs. 22,000/- [handwritten discount from Rs. 25,000/-]",
+            "bbox": [180, 60, 260, 920],
+            "is_handwritten_override": true
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "effective_base_amount": 22000,
+        "true_monthly_cost": 24200,
+        "monthly_cash_outflow": 23000,
+        "deposit_opportunity_cost_monthly": 1200
+      },
+      "expected_finding_ids": ["lease-handwritten-override"],
+      "expected_bboxes": {"lease-handwritten-override": [180, 60, 260, 920]},
+      "expected_min_iou": 0.99,
+      "expected_needs_review_fields": ["base_monthly_rent"]
+    },
+    {
+      "case_id": "synth-02-missing-repair-responsibility",
+      "category": "missing_repair_responsibility",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 20000,
+        "cam_monthly": 2000,
+        "security_deposit": 100000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": null,
+        "evidence": {
+          "maintenance": {
+            "page_number": 2,
+            "verbatim_quote": "Common area maintenance Rs. 2,000/month.",
+            "bbox": [400, 60, 480, 900]
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 20000,
+        "true_monthly_cost": 23000
+      },
+      "expected_finding_ids": ["lease-missing-repair-split"],
+      "expected_unanchored_ids": ["lease-missing-repair-split"]
+    },
+    {
+      "case_id": "synth-03-cam-override-and-uncapped",
+      "category": "cam_and_maintenance",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 3000,
+        "security_deposit": 100000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "uncapped_maintenance_pass_through": true,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "handwritten_overrides": {"cam_monthly": 4500},
+        "evidence": {
+          "cam": {
+            "page_number": 2,
+            "verbatim_quote": "CAM Rs. 4,500/- plus actual building expenses as billed.",
+            "bbox": [320, 60, 420, 920],
+            "is_handwritten_override": true
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "true_monthly_cost": 30500,
+        "monthly_cash_outflow": 29500,
+        "deposit_opportunity_cost_monthly": 1000
+      },
+      "expected_finding_ids": ["lease-uncapped-maintenance", "lease-handwritten-override"],
+      "expected_bboxes": {"lease-uncapped-maintenance": [320, 60, 420, 920]},
+      "expected_min_iou": 0.99,
+      "expected_needs_review_fields": ["cam_monthly"]
+    },
+    {
+      "case_id": "synth-04-deposit-calculations-and-override",
+      "category": "deposit_calculations",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 30000,
+        "cam_monthly": 0,
+        "security_deposit": 200000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": null,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "handwritten_overrides": {"security_deposit": 300000},
+        "evidence": {
+          "deposit": {
+            "page_number": 1,
+            "verbatim_quote": "Security Deposit: Rs. 3,00,000/- [edited from Rs. 2,00,000/-]",
+            "bbox": [300, 60, 380, 920],
+            "is_handwritten_override": true
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 30000,
+        "effective_deposit_amount": 300000,
+        "deposit_opportunity_cost_monthly": 3000,
+        "monthly_cash_outflow": 30000,
+        "true_monthly_cost": 33000
+      },
+      "expected_finding_ids": ["lease-handwritten-override", "lease-missing-deposit-refund-timeline"],
+      "expected_unanchored_ids": ["lease-missing-deposit-refund-timeline"],
+      "expected_needs_review_fields": ["security_deposit"]
+    },
+    {
+      "case_id": "synth-05a-lock-in-explicit-one-sided",
+      "category": "lease_lock_in",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 0,
+        "security_deposit": 100000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "lock_in_months": 6,
+        "lock_in_scope": "tenant_only",
+        "lock_in_start_description": "handover date",
+        "lock_in_end_description": "6 months from handover",
+        "lock_in_is_ambiguous": false,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "evidence": {
+          "lock_in": {
+            "page_number": 2,
+            "verbatim_quote": "Lessee shall observe a 6-month lock-in period from handover date.",
+            "bbox": [600, 60, 690, 920]
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "true_monthly_cost": 26000
+      },
+      "expected_finding_ids": ["lease-lock-in-one-sided"],
+      "expected_bboxes": {"lease-lock-in-one-sided": [600, 60, 690, 920]},
+      "expected_min_iou": 0.99
+    },
+    {
+      "case_id": "synth-05b-lock-in-ambiguous",
+      "category": "lease_lock_in",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 0,
+        "security_deposit": 100000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "lock_in_months": null,
+        "lock_in_scope": "unknown",
+        "lock_in_is_ambiguous": true,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true,
+        "evidence": {
+          "lock_in": {
+            "page_number": 2,
+            "verbatim_quote": "Lock-in applicable as mutually discussed.",
+            "bbox": [610, 60, 670, 880]
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "true_monthly_cost": 26000
+      },
+      "expected_finding_ids": ["lease-ambiguous-lock-in"],
+      "expected_needs_review_fields": ["lock_in_months", "lock_in_scope"]
+    },
+    {
+      "case_id": "synth-05c-lock-in-missing-not-inferred",
+      "category": "lease_lock_in",
+      "doc_type": "shop_lease",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "base_monthly_rent": 25000,
+        "cam_monthly": 0,
+        "security_deposit": 100000,
+        "annual_escalation_pct": 5,
+        "eviction_notice_days": 30,
+        "deposit_refund_days": 15,
+        "gst_treatment": "inclusive",
+        "lease_term_months": 11,
+        "has_bescom_submeter_terms": true,
+        "has_repair_split_terms": true
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 25000,
+        "true_monthly_cost": 26000
+      },
+      "expected_finding_ids": [],
+      "expected_absent_finding_ids": [
+        "lease-lock-in-one-sided",
+        "lease-lock-in-period",
+        "lease-long-lock-in",
+        "lease-ambiguous-lock-in",
+        "lease-lock-in-exceeds-term"
+      ]
+    },
+    {
+      "case_id": "synth-06-quote-payment-terms-net90",
+      "category": "supplier_payment_terms",
+      "doc_type": "supplier_quote",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "quoted_amount": 80000,
+        "freight_or_packing_fee": 2000,
+        "gst_treatment": "exclusive",
+        "gst_rate": 0.18,
+        "payment_days": 90,
+        "has_written_agreement": true,
+        "payment_trigger": "invoice_date",
+        "damaged_return_window_days": 7,
+        "user_role": "buyer",
+        "supplier_udyam_registered": true,
+        "supplier_enterprise_tier": "micro",
+        "supplier_activity_type": "manufacturer",
+        "evidence": {
+          "payment_terms": {
+            "page_number": 1,
+            "verbatim_quote": "Payment: Net 90 days from invoice date.",
+            "bbox": [450, 60, 520, 880]
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 80000,
+        "true_monthly_cost": 96760
+      },
+      "expected_finding_ids": ["quote-payment-over-45-days"],
+      "expected_bboxes": {"quote-payment-over-45-days": [450, 60, 520, 880]},
+      "expected_min_iou": 0.99
+    },
+    {
+      "case_id": "synth-07-quote-missing-return-window",
+      "category": "missing_supplier_return_window",
+      "doc_type": "supplier_quote",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "quoted_amount": 40000,
+        "gst_treatment": "inclusive",
+        "payment_days": 30,
+        "has_written_agreement": true,
+        "damaged_return_window_days": null,
+        "user_role": "buyer",
+        "supplier_udyam_registered": true,
+        "supplier_enterprise_tier": "small",
+        "supplier_activity_type": "manufacturer",
+        "evidence": {
+          "warranty": {
+            "page_number": 1,
+            "verbatim_quote": "12-month manufacturer warranty against paint peeling.",
+            "bbox": [700, 60, 770, 900]
+          }
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 40000,
+        "true_monthly_cost": 40000
+      },
+      "expected_finding_ids": ["quote-missing-damaged-return-window"],
+      "expected_unanchored_ids": ["quote-missing-damaged-return-window"]
+    },
+    {
+      "case_id": "synth-08-handwritten-numeric-ambiguity",
+      "category": "handwritten_numeric_ambiguity",
+      "doc_type": "supplier_quote",
+      "business_profile": "udyam_micro",
+      "synthetic": true,
+      "extraction": {
+        "quoted_amount": 50000,
+        "freight_or_packing_fee": 1500,
+        "gst_treatment": "inclusive",
+        "payment_days": 30,
+        "has_written_agreement": true,
+        "damaged_return_window_days": 7,
+        "user_role": "unknown",
+        "handwritten_overrides": {"quoted_amount": 45000},
+        "evidence": {
+          "price": {
+            "page_number": 1,
+            "verbatim_quote": "Rs. 45,000/- or 48,000/-? [smudged handwriting]",
+            "bbox": [240, 80, 320, 820],
+            "is_handwritten_override": true
+          }
+        },
+        "field_confidences": {
+          "quoted_amount": {"level": "low", "is_handwritten": true, "is_ambiguous": true}
+        }
+      },
+      "expected_numeric": {
+        "printed_monthly_cost": 50000,
+        "effective_base_amount": 45000,
+        "true_monthly_cost": 46500
+      },
+      "expected_finding_ids": ["quote-handwritten-override"],
+      "expected_needs_review_fields": ["quoted_amount"]
+    }
+  ]
+}
