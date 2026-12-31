@@ -39,6 +39,10 @@ create table if not exists public.scans (
 create index if not exists idx_scans_device_created_at
     on public.scans (device_id, created_at desc);
 
+-- Ensure backend service role retains table privileges explicitly (some projects
+-- strip default grants on newly created tables in `public`).
+grant select, insert, update, delete on table public.scans to service_role;
+
 -- =============================================================================
 -- Row Level Security (RLS)
 -- =============================================================================
