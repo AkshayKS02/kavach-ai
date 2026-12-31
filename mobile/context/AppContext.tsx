@@ -38,6 +38,13 @@ export interface AuthOperationResult {
   error: string | null;
 }
 
+export interface MediaRefreshResult {
+  ok: boolean;
+  report: ScanReport | null;
+  authExpired: boolean;
+  error: string | null;
+}
+
 interface AppContextValue {
   deviceId: string | null;
   deviceReady: boolean;
@@ -65,6 +72,7 @@ interface AppContextValue {
   rotateDeviceCredentials: () => Promise<boolean>;
   refreshScans: (options?: { isRefresh?: boolean }) => Promise<void>;
   fetchReportById: (id: string, options?: { force?: boolean }) => Promise<ScanReport | null>;
+  refreshReportMedia: (id: string) => Promise<MediaRefreshResult>;
   upsertScanReport: (report: ScanReport) => void;
   getScanById: (id: string) => ScanReport | undefined;
   getScanSummaries: () => ScanSummary[];
@@ -145,6 +153,7 @@ export function AppProvider({
   const skipNextAutoRefreshRef = useRef<boolean>(false);
 
   const inFlightReportsRef = useRef<Map<string, Promise<ScanReport | null>>>(new Map());
+  const inFlightForceReportsRef = useRef<Map<string, Promise<ScanReport | null>>>(new Map());
 
   const reportAuthExpired = useCallback((message?: string) => {
     if (reconnectingRef.current) return;
@@ -379,6 +388,7 @@ export function AppProvider({
           identityEpochRef.current += 1;
           reconnectEpoch = identityEpochRef.current;
           inFlightReportsRef.current.clear();
+          inFlightForceReportsRef.current.clear();
           apiClient.setAuthToken(null);
           activeDeviceIdRef.current = null;
           deviceReadyRef.current = false;
@@ -422,6 +432,7 @@ export function AppProvider({
           : 'Could not reconnect as a new device. Please check your connection and try again.';
       identityEpochRef.current += 1;
       inFlightReportsRef.current.clear();
+      inFlightForceReportsRef.current.clear();
       apiClient.setAuthToken(null);
       activeDeviceIdRef.current = null;
       deviceReadyRef.current = false;
@@ -525,8 +536,10 @@ export function AppProvider({
         return reportsByIdRef.current[id];
       }
 
-      const existing = inFlightReportsRef.current.get(id);
-      if (existing && !force) {
+      const existing = force
+        ? inFlightForceReportsRef.current.get(id)
+        : inFlightReportsRef.current.get(id) ?? inFlightForceReportsRef.current.get(id);
+      if (existing) {
         return existing;
       }
 
@@ -597,14 +610,63 @@ export function AppProvider({
           if (promise && inFlightReportsRef.current.get(id) === promise) {
             inFlightReportsRef.current.delete(id);
           }
+          if (promise && inFlightForceReportsRef.current.get(id) === promise) {
+            inFlightForceReportsRef.current.delete(id);
+          }
         }
       })();
       promise = runFetch;
 
-      inFlightReportsRef.current.set(id, promise);
+      if (force) {
+        inFlightForceReportsRef.current.set(id, promise);
+      } else {
+        inFlightReportsRef.current.set(id, promise);
+      }
       return promise;
     },
     [ensureAuthenticatedSession, isMockMode, upsertScanReport]
+  );
+
+  /**
+   * Single-flight authenticated report refresh used when signed image/audio URLs expire (M-2).
+   * Explicitly separates HTTP 401 device authentication failure from media URL expiry.
+   */
+  const refreshReportMedia = useCallback(
+    async (id: string): Promise<MediaRefreshResult> => {
+      if (!id || isMockMode) {
+        return { ok: false, report: null, authExpired: false, error: null };
+      }
+      if (deviceAuthExpiredRef.current) {
+        return {
+          ok: false,
+          report: null,
+          authExpired: true,
+          error: deviceAuthErrorRef.current,
+        };
+      }
+      if (reconnectingRef.current) {
+        return { ok: false, report: null, authExpired: false, error: null };
+      }
+      const report = await fetchReportById(id, { force: true });
+      if (deviceAuthExpiredRef.current) {
+        return {
+          ok: false,
+          report: null,
+          authExpired: true,
+          error: deviceAuthErrorRef.current,
+        };
+      }
+      if (!report) {
+        return {
+          ok: false,
+          report: null,
+          authExpired: false,
+          error: 'Could not refresh media URLs.',
+        };
+      }
+      return { ok: true, report, authExpired: false, error: null };
+    },
+    [fetchReportById, isMockMode]
   );
 
   const getScanById = useCallback(
@@ -678,6 +740,7 @@ export function AppProvider({
       rotateDeviceCredentials,
       refreshScans,
       fetchReportById,
+      refreshReportMedia,
       upsertScanReport,
       getScanById,
       getScanSummaries,
@@ -700,6 +763,7 @@ export function AppProvider({
       language,
       reconnectAsNewDevice,
       refreshScans,
+      refreshReportMedia,
       reportAuthExpired,
       reportErrorById,
       reportLoadingById,

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -23,6 +23,7 @@ import { colors, getTypographyStyle, layout, radii, spacing } from '@/constants/
 import { useApp } from '@/context/AppContext';
 import { useKannadaAudio } from '@/hooks/useKannadaAudio';
 import { buildWhatsAppUrl } from '@/utils/format';
+import { createMediaRefreshGuard } from '@/utils/mediaRefresh';
 
 export default function ClauseDetailScreen() {
   const router = useRouter();
@@ -34,6 +35,7 @@ export default function ClauseDetailScreen() {
     fontsLoaded,
     getScanById,
     fetchReportById,
+    refreshReportMedia,
     reportLoadingById,
     reportErrorById,
     deviceAuthError,
@@ -69,6 +71,13 @@ export default function ClauseDetailScreen() {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevFindingIdRef = useRef<string | undefined>(finding?.id);
+  const audioGuardRef = useRef(createMediaRefreshGuard(1));
+  const [audioRefreshing, setAudioRefreshing] = useState(false);
+
+  useEffect(() => {
+    audioGuardRef.current.reset();
+    setAudioRefreshing(false);
+  }, [scanId, finding?.id]);
 
   useEffect(() => {
     if (prevFindingIdRef.current !== finding?.id) {
@@ -91,11 +100,35 @@ export default function ClauseDetailScreen() {
     };
   }, []);
 
+  const handleFindingAudioError = useCallback(
+    (failedUrl: string) => {
+      if (!scanId || !finding?.id) return;
+      const slotKey = `finding-audio:${finding.id}`;
+      if (
+        !audioGuardRef.current.canRefresh(slotKey, failedUrl, {
+          isMockMode,
+          authExpired: deviceAuthExpired,
+          inFlight: audioRefreshing,
+        })
+      ) {
+        return;
+      }
+      audioGuardRef.current.markAttempt(slotKey, failedUrl);
+      setAudioRefreshing(true);
+      void refreshReportMedia(scanId).finally(() => {
+        setAudioRefreshing(false);
+      });
+    },
+    [audioRefreshing, deviceAuthExpired, finding?.id, isMockMode, refreshReportMedia, scanId]
+  );
+
   const audio = useKannadaAudio({
     audioUrl: finding?.audio_url ?? null,
     speechText: finding?.explanation_kn ?? '',
     speechLanguage: 'kn-IN',
     estimatedDurationSeconds: 18,
+    onRemoteError: handleFindingAudioError,
+    awaitingUrlRefresh: audioRefreshing,
   });
 
   if (!report && isLoadingReport) {
@@ -220,6 +253,32 @@ export default function ClauseDetailScreen() {
         showsVerticalScrollIndicator={false}
       >
         {/* Section 1: Source Clause (Dynamic heading for omission vs detected clause) */}
+        {deviceAuthExpired ? (
+          <AuthErrorCard
+            apiConfigured={apiConfigured}
+            deviceAuthError={deviceAuthError}
+            deviceAuthExpired={deviceAuthExpired}
+            deviceReconnecting={deviceReconnecting}
+            fallbackTitle={s.reportLoadError}
+            fallbackMessage={deviceAuthError ?? s.reportLoadError}
+            language={language}
+            fontsLoaded={fontsLoaded}
+            onRetry={() => {
+              if (scanId) {
+                void fetchReportById(scanId, { force: true });
+              }
+            }}
+            onReconnectConfirm={() => {
+              void (async () => {
+                const res = await reconnectAsNewDevice();
+                if (res.ok) {
+                  router.replace('/');
+                }
+              })();
+            }}
+          />
+        ) : null}
+
         <View style={styles.card}>
           <View style={styles.cardHeaderRow}>
             <Text style={[t('titleMd'), styles.cardHeading]}>
@@ -240,13 +299,18 @@ export default function ClauseDetailScreen() {
             )}
           </View>
 
-          {finding.is_handwritten_override || finding.needs_human_review ? (
+          {finding.is_handwritten_override ||
+          finding.needs_human_review ||
+          finding.confidence_level === 'low' ? (
             <View style={styles.metaBadgesRow}>
               {finding.is_handwritten_override ? (
                 <StatusBadge variant="warning" label={s.handwrittenOverrideBadge} />
               ) : null}
               {finding.needs_human_review ? (
                 <StatusBadge variant="warning" label={s.caReviewBadge} />
+              ) : null}
+              {finding.confidence_level === 'low' ? (
+                <StatusBadge variant="warning" label={s.confidenceLowBadge} />
               ) : null}
             </View>
           ) : null}

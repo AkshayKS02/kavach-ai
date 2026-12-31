@@ -63,6 +63,9 @@ export function FindingCard({
             </View>
           ) : null}
           <StatusBadge variant={badgeVariant} label={badgeLabel} showIcon={false} />
+          {finding.confidence_level === 'low' ? (
+            <StatusBadge variant="warning" label={s.confidenceLowBadge} showIcon={false} />
+          ) : null}
         </View>
         <MaterialIcons name="chevron-right" size={20} color={colors.onSurfaceVariant} />
       </View>

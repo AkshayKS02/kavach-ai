@@ -24,6 +24,35 @@ export type FindingCategory = 'walk_away_trap' | 'missing_clause' | 'negotiate';
 
 export type StatusBadge = 'critical' | 'warning' | 'safe';
 
+export type ConfidenceLevel = 'high' | 'medium' | 'low' | 'missing';
+
+export interface FieldConfidence {
+  field_name: string;
+  label_en: string;
+  label_kn: string;
+  level: ConfidenceLevel;
+  source: 'printed' | 'handwritten' | 'not_found' | 'unclear';
+  value_present: boolean;
+  needs_review: boolean;
+  reason_en: string | null;
+  reason_kn: string | null;
+}
+
+export interface CostAdjustment {
+  field: string;
+  kind: 'override' | 'add_on' | 'gst' | 'assumed_financing' | 'principal_override';
+  label_en: string;
+  label_kn: string;
+  printed_amount: number;
+  effective_amount: number;
+  delta: number;
+  is_override: boolean;
+  is_assumed: boolean;
+  included_in_total: boolean;
+  basis_en: string | null;
+  basis_kn: string | null;
+}
+
 /** Normalized [y_min, x_min, y_max, x_max] coordinates in 0..1000 range. */
 export type BBox = [number, number, number, number];
 
@@ -50,6 +79,13 @@ export interface CostBreakdown {
   true_monthly_cost: number;
   currency: 'INR';
   add_ons: CostAddOn[];
+  printed_base_amount?: number | null;
+  effective_base_amount?: number | null;
+  monthly_cash_outflow?: number | null;
+  effective_deposit_amount?: number | null;
+  deposit_opportunity_cost_monthly?: number | null;
+  deposit_opportunity_cost_annual_rate?: number | null;
+  adjustments?: CostAdjustment[];
 }
 
 export interface Finding {
@@ -71,6 +107,7 @@ export interface Finding {
   audio_url: string | null;
   is_handwritten_override?: boolean;
   needs_human_review?: boolean;
+  confidence_level?: ConfidenceLevel | null;
 }
 
 export interface ScanReport {
@@ -86,6 +123,7 @@ export interface ScanReport {
   audio_summary_text_kn: string;
   cost_breakdown: CostBreakdown;
   findings: Finding[];
+  field_confidences?: FieldConfidence[];
 }
 
 export interface ScanSummary {

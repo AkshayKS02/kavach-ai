@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Pressable,
   StyleSheet,
@@ -33,6 +34,9 @@ interface AnnotatedDocumentPreviewProps {
   onSelectFinding: (finding: Finding) => void;
   language: Language;
   findingIndexMap: Record<string, number>;
+  onImageError?: (failedUri: string) => void;
+  imageRefreshing?: boolean;
+  imageLoadFailed?: boolean;
 }
 
 export function AnnotatedDocumentPreview({
@@ -45,6 +49,9 @@ export function AnnotatedDocumentPreview({
   onSelectFinding,
   language,
   findingIndexMap,
+  onImageError,
+  imageRefreshing = false,
+  imageLoadFailed = false,
 }: AnnotatedDocumentPreviewProps) {
   const s = getStrings(language);
   const t = useTypography();
@@ -155,10 +162,27 @@ export function AnnotatedDocumentPreview({
 
       <View style={styles.previewFrame} onLayout={handleLayout}>
         {/* Content layer: aspect-preserved real photo or square vector mock sheet */}
-        {imageUri ? (
+        {imageUri && imageLoadFailed ? (
+          <View style={styles.imageFallbackWrap}>
+            {imageRefreshing ? (
+              <>
+                <ActivityIndicator size="small" color={colors.primary} />
+                <Text style={[t('labelMd'), styles.imageFallbackText]}>
+                  {s.imageRefreshing}
+                </Text>
+              </>
+            ) : (
+              <Text style={[t('labelMd'), styles.imageFallbackText]}>
+                {s.imageUnavailable}
+              </Text>
+            )}
+          </View>
+        ) : imageUri ? (
           <Image
+            key={imageUri}
             source={{ uri: imageUri }}
             onLoad={handleImageLoad}
+            onError={() => onImageError?.(imageUri)}
             resizeMode="contain"
             accessibilityLabel={s.annotatedClauses(pageNumber)}
             style={{
@@ -413,5 +437,17 @@ const styles = StyleSheet.create({
   hitTarget: {
     position: 'absolute',
     backgroundColor: 'transparent',
+  },
+  imageFallbackWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.gutterSm,
+    padding: spacing.gutterLg,
+    backgroundColor: colors.surface,
+  },
+  imageFallbackText: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
   },
 });

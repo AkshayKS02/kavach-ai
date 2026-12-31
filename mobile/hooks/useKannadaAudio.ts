@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { isValidPlayableUrl } from '@/utils/format';
+import { resolveAudioResumePosition } from '@/utils/mediaRefresh';
 
 export type AudioPlaybackSource = 'audio' | 'speech' | 'simulated';
 
@@ -42,6 +43,8 @@ interface UseKannadaAudioOptions {
   speechText: string;
   speechLanguage: 'kn-IN' | 'en-IN';
   estimatedDurationSeconds?: number;
+  onRemoteError?: (failedUrl: string) => void;
+  awaitingUrlRefresh?: boolean;
 }
 
 interface UseKannadaAudioResult {
@@ -71,6 +74,8 @@ export function useKannadaAudio({
   speechText,
   speechLanguage,
   estimatedDurationSeconds = 30,
+  onRemoteError,
+  awaitingUrlRefresh = false,
 }: UseKannadaAudioOptions): UseKannadaAudioResult {
   const hasRemoteAudio = isValidPlayableUrl(audioUrl);
   const player = useAudioPlayer(hasRemoteAudio ? { uri: audioUrl } : null, {
@@ -89,6 +94,13 @@ export function useKannadaAudio({
   const speechActiveRef = useRef(false);
   const playerRef = useRef(player);
   const hasRemoteAudioRef = useRef(hasRemoteAudio);
+  const onRemoteErrorRef = useRef(onRemoteError);
+  const lastReportedErrorUrlRef = useRef<string | null>(null);
+  const lastGoodPositionRef = useRef<number>(0);
+  const lastPlayingRef = useRef<boolean>(false);
+  const resumeStateRef = useRef<{ shouldResume: boolean; positionSeconds: number } | null>(null);
+  const prevAudioUrlRef = useRef<string | null>(audioUrl);
+  const lastLoadedAudioUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     playerRef.current = player;
@@ -98,17 +110,84 @@ export function useKannadaAudio({
     hasRemoteAudioRef.current = hasRemoteAudio;
   }, [hasRemoteAudio]);
 
+  useEffect(() => {
+    onRemoteErrorRef.current = onRemoteError;
+  }, [onRemoteError]);
+
+  // Track last valid playback state/position so signed URL refresh can resume cleanly.
+  useEffect(() => {
+    if (hasRemoteAudio && !status.error && status.isLoaded) {
+      if (Number.isFinite(status.currentTime) && status.currentTime >= 0) {
+        lastGoodPositionRef.current = status.currentTime;
+      }
+      lastPlayingRef.current = Boolean(status.playing);
+    }
+  }, [hasRemoteAudio, status.currentTime, status.error, status.isLoaded, status.playing]);
+
   // Reset remote failure state whenever the target audio URL changes.
   useEffect(() => {
+    const prevUrl = prevAudioUrlRef.current;
+    prevAudioUrlRef.current = audioUrl;
+    if (prevUrl && audioUrl && prevUrl !== audioUrl) {
+      lastReportedErrorUrlRef.current = null;
+      lastLoadedAudioUrlRef.current = null;
+    }
     setRemoteFailed(false);
   }, [audioUrl]);
 
-  // Detect native expo-audio playback errors (e.g., expired signed URL, unreachable host).
+  // Recover cleanly if the previous player's stale status.error briefly flashed
+  // on the same render frame as a refreshed audioUrl swap.
   useEffect(() => {
-    if (hasRemoteAudio && status.error) {
-      setRemoteFailed(true);
+    if (!hasRemoteAudio || !audioUrl || !status.isLoaded || status.error) {
+      return;
     }
-  }, [hasRemoteAudio, status.error]);
+    if (lastLoadedAudioUrlRef.current !== audioUrl) {
+      lastLoadedAudioUrlRef.current = audioUrl;
+      setRemoteFailed(false);
+    }
+  }, [audioUrl, hasRemoteAudio, status.error, status.isLoaded]);
+
+  // Detect native expo-audio playback errors (e.g., expired signed URL, unreachable host).
+  // Notify parent at most once per distinct URL so it can refresh via authenticated GET /api/scans/{id}.
+  useEffect(() => {
+    if (!hasRemoteAudio || !status.error || !audioUrl) {
+      return;
+    }
+    if (lastReportedErrorUrlRef.current !== audioUrl) {
+      lastReportedErrorUrlRef.current = audioUrl;
+      if (lastGoodPositionRef.current > 0.5 || lastPlayingRef.current) {
+        resumeStateRef.current = {
+          shouldResume: lastPlayingRef.current,
+          positionSeconds: lastGoodPositionRef.current,
+        };
+      }
+      onRemoteErrorRef.current?.(audioUrl);
+    }
+    setRemoteFailed(true);
+  }, [audioUrl, hasRemoteAudio, status.error]);
+
+  // Apply preserved seek position / resume once a refreshed remote URL finishes loading.
+  useEffect(() => {
+    if (!hasRemoteAudio || !status.isLoaded || status.error || remoteFailed) {
+      return;
+    }
+    const pending = resumeStateRef.current;
+    if (!pending) {
+      return;
+    }
+    resumeStateRef.current = null;
+    const targetPos = resolveAudioResumePosition(pending.positionSeconds, status.duration);
+    if (targetPos > 0) {
+      void playerRef.current.seekTo(targetPos).catch(() => {});
+    }
+    if (pending.shouldResume) {
+      try {
+        playerRef.current.play();
+      } catch {
+        setRemoteFailed(true);
+      }
+    }
+  }, [hasRemoteAudio, remoteFailed, status.duration, status.error, status.isLoaded]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current) {
@@ -135,6 +214,7 @@ export function useKannadaAudio({
   }, [clearTimer]);
 
   const stop = useCallback(() => {
+    resumeStateRef.current = null;
     stopFallback();
 
     try {
@@ -169,6 +249,7 @@ export function useKannadaAudio({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      resumeStateRef.current = null;
       playbackTokenRef.current += 1;
       speechActiveRef.current = false;
       clearTimer();
@@ -346,7 +427,7 @@ export function useKannadaAudio({
     durationSeconds: estimatedDurationSeconds,
     currentSeconds: fallbackSeconds,
     source: fallbackSource,
-    didFallbackFromUrl: hasRemoteAudio && remoteFailed,
+    didFallbackFromUrl: hasRemoteAudio && remoteFailed && !awaitingUrlRefresh,
     toggle,
     stop,
   };

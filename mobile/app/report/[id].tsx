@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -14,6 +14,7 @@ import { AnnotatedDocumentPreview } from '@/components/AnnotatedDocumentPreview'
 import { AppContainer } from '@/components/AppContainer';
 import { AuthErrorCard } from '@/components/AuthErrorCard';
 import { CostComparisonCard } from '@/components/CostComparisonCard';
+import { FieldConfidenceCard } from '@/components/FieldConfidenceCard';
 import { FindingCard } from '@/components/FindingCard';
 import { KannadaAudioPlayer } from '@/components/KannadaAudioPlayer';
 import { LanguageToggle } from '@/components/LanguageToggle';
@@ -22,6 +23,7 @@ import { getStrings } from '@/constants/i18n';
 import { colors, getTypographyStyle, layout, radii, spacing } from '@/constants/theme';
 import { useApp } from '@/context/AppContext';
 import { useKannadaAudio } from '@/hooks/useKannadaAudio';
+import { createMediaRefreshGuard } from '@/utils/mediaRefresh';
 import type { Finding, ReportFilterTab } from '@/types/api';
 
 export default function ReportScreen() {
@@ -34,6 +36,7 @@ export default function ReportScreen() {
     fontsLoaded,
     getScanById,
     fetchReportById,
+    refreshReportMedia,
     reportLoadingById,
     reportErrorById,
     deviceAuthError,
@@ -53,6 +56,18 @@ export default function ReportScreen() {
 
   const [filterTab, setFilterTab] = useState<ReportFilterTab>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [mediaRefreshing, setMediaRefreshing] = useState(false);
+  const [failedImagePages, setFailedImagePages] = useState<Record<number, boolean>>({});
+  const mediaGuardRef = useRef(createMediaRefreshGuard(1));
+  const mediaRefreshInFlightRef = useRef(false);
+
+  // Reset per-report media refresh guards when switching to a different scan.
+  useEffect(() => {
+    mediaGuardRef.current.reset();
+    mediaRefreshInFlightRef.current = false;
+    setFailedImagePages({});
+    setMediaRefreshing(false);
+  }, [scanId]);
 
   // Fetch full report via GET /api/scans/{id} (Bearer auth) when missing (e.g., after reload or deep link).
   useEffect(() => {
@@ -88,11 +103,63 @@ export default function ReportScreen() {
       : report.audio_summary_text_en
     : '';
 
+  const triggerMediaRefresh = useCallback(
+    async (slotKey: string, failedUrl: string, onExhausted?: () => void) => {
+      if (!scanId) {
+        onExhausted?.();
+        return;
+      }
+      const guard = mediaGuardRef.current;
+      if (
+        !guard.canRefresh(slotKey, failedUrl, {
+          isMockMode,
+          authExpired: deviceAuthExpired,
+          inFlight: mediaRefreshInFlightRef.current,
+        })
+      ) {
+        onExhausted?.();
+        return;
+      }
+      guard.markAttempt(slotKey, failedUrl);
+      mediaRefreshInFlightRef.current = true;
+      setMediaRefreshing(true);
+      try {
+        const result = await refreshReportMedia(scanId);
+        if (result.authExpired || !result.ok) {
+          onExhausted?.();
+          return;
+        }
+        if (slotKey.startsWith('image:')) {
+          const pageIdx = Number(slotKey.split(':')[1]) - 1;
+          const nextUrl = result.report?.image_urls[pageIdx] ?? null;
+          if (nextUrl && nextUrl !== failedUrl) {
+            setFailedImagePages((prev) => ({ ...prev, [pageIdx + 1]: false }));
+          } else {
+            onExhausted?.();
+          }
+        }
+      } finally {
+        mediaRefreshInFlightRef.current = false;
+        setMediaRefreshing(false);
+      }
+    },
+    [deviceAuthExpired, isMockMode, refreshReportMedia, scanId]
+  );
+
+  const handleSummaryAudioError = useCallback(
+    (failedUrl: string) => {
+      void triggerMediaRefresh('summary-audio', failedUrl);
+    },
+    [triggerMediaRefresh]
+  );
+
   const audio = useKannadaAudio({
     audioUrl: report?.audio_summary_url ?? null,
     speechText: summaryText,
     speechLanguage: language === 'kn' ? 'kn-IN' : 'en-IN',
     estimatedDurationSeconds: 42,
+    onRemoteError: handleSummaryAudioError,
+    awaitingUrlRefresh: mediaRefreshing,
   });
 
   const findingIndexMap = useMemo(() => {
@@ -125,7 +192,11 @@ export default function ReportScreen() {
   const handleRefresh = async () => {
     if (!scanId || isMockMode) return;
     setRefreshing(true);
-    await fetchReportById(scanId, { force: true });
+    const refreshed = await fetchReportById(scanId, { force: true });
+    if (refreshed) {
+      mediaGuardRef.current.reset();
+      setFailedImagePages({});
+    }
     setRefreshing(false);
   };
 
@@ -266,6 +337,32 @@ export default function ReportScreen() {
 
         {/* 2: Main Report Body */}
         <View style={styles.body}>
+          {deviceAuthExpired ? (
+            <AuthErrorCard
+              apiConfigured={apiConfigured}
+              deviceAuthError={deviceAuthError}
+              deviceAuthExpired={deviceAuthExpired}
+              deviceReconnecting={deviceReconnecting}
+              fallbackTitle={s.reportLoadError}
+              fallbackMessage={deviceAuthError ?? s.reportLoadError}
+              language={language}
+              fontsLoaded={fontsLoaded}
+              onRetry={() => {
+                if (scanId) {
+                  void fetchReportById(scanId, { force: true });
+                }
+              }}
+              onReconnectConfirm={() => {
+                void (async () => {
+                  const res = await reconnectAsNewDevice();
+                  if (res.ok) {
+                    router.replace('/');
+                  }
+                })();
+              }}
+            />
+          ) : null}
+
           <AnnotatedDocumentPreview
             docType={report.doc_type}
             pageNumber={activePage}
@@ -276,6 +373,12 @@ export default function ReportScreen() {
             onSelectFinding={openFinding}
             language={language}
             findingIndexMap={findingIndexMap}
+            imageRefreshing={mediaRefreshing && Boolean(failedImagePages[activePage])}
+            imageLoadFailed={Boolean(failedImagePages[activePage])}
+            onImageError={(failedUri) => {
+              setFailedImagePages((prev) => ({ ...prev, [activePage]: true }));
+              void triggerMediaRefresh(`image:${activePage}`, failedUri);
+            }}
           />
 
           <CostComparisonCard
@@ -283,6 +386,10 @@ export default function ReportScreen() {
             docType={report.doc_type}
             language={language}
           />
+
+          {report.field_confidences && report.field_confidences.length > 0 ? (
+            <FieldConfidenceCard items={report.field_confidences} language={language} />
+          ) : null}
 
           {/* Functional Filter Tabs: All / Walk-Away Traps / Missing Clauses */}
           <View style={styles.riskSection}>
