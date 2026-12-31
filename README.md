@@ -84,10 +84,10 @@ Never commit `backend/.env` or `mobile/.env`, and never hardcode LAN IPs or cred
 |---|---|
 | `MOCK_AI` | `true` — disables live Gemini and Sarvam calls and uses deterministic mock fixtures + silent WAV fallback |
 | `GEMINI_API_KEY` | Blank by default; required only when `MOCK_AI=false` |
-| `GEMINI_MODEL` | `gemini-2.5-flash` |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 | `SARVAM_API_KEY` | Blank by default; optional for live Kannada audio synthesis (`bulbul:v4-flash`) |
 | `SARVAM_TTS_MODEL` | `bulbul:v4-flash` |
-| `SARVAM_TTS_SPEAKER` | `anushka` |
+| `SARVAM_TTS_SPEAKER` | `chaitra_kn_conversation` |
 | `SARVAM_TTS_PER_FINDING` | `false` |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Blank by default; triggers automatic SQLite + local-disk fallback |
 | `STORAGE_SIGNED_URL_TTL_SECONDS` | `3600` |
@@ -143,9 +143,19 @@ MOCK_AI=true pytest -q -W error eval/test_eval.py
 
 ---
 
-## Known Limitations & Untested Integrations
+## Live Verification Status & Remaining Gaps
 
-- **No Live External Smoke Tests Run Yet:** Live Gemini (`gemini-2.5-flash`) extraction, Sarvam `bulbul:v4-flash` Kannada audio synthesis (`anushka` speaker / WAV playback), and live Supabase Postgres/Storage signed URLs have not been exercised end-to-end against real credentials.
-- **No Physical Device / Simulator Run Yet:** `mobile/` has been verified with `tsc --noEmit` and Node verification scripts, not yet interactively tested on Android/iOS Expo Go for `expo-camera`, `expo-image-manipulator`, bundled Kannada font rendering, `expo-audio`, or `wa.me` deep linking.
-- **Mock Eval Results Are Not Live LLM Benchmarks:** Metrics emitted by `--mock` runs verify the harness, rule engine, and telemetry against deterministic fixtures only; live omission catch-rate benchmarks require real redacted phone photos under `eval/dataset/` and `eval/ground_truth.json`.
-- **Python Runtime Note:** Backend declares `requires-python >= 3.11`; automated WSL verification ran cleanly under Python `3.10.12` (`MOCK_AI=true`).
+### Live Verified (Synthetic Document, `Pixel_5` Emulator + Expo Go `58.0.7`)
+- **OpenCV Legibility (`POST /api/legibility`):** Sharp synthetic lease passed from Android (`200 OK`, `"Page is sharp and well-lit — ready to scan."`).
+- **Gemini Shop Lease Extraction (`gemini-3.5-flash-lite`):** Live `POST /api/scan` extracted printed rent, handwritten numeric override, deposit, refund timeline, CAM, GST, escalation, notice period, verbatim quotes, and normalized bounding boxes.
+- **Deterministic Lease Calculations & Findings:** Verified `₹25,000` printed vs. `₹39,670/mo` true monthly cost (`+₹3,000` override, `+₹3,500` CAM, `+₹5,670` GST 18%, `+₹2,500` locked deposit cost) and 4 findings (`status_badge=warning`).
+- **Supabase Postgres & Private Storage (`scan-images`, `kannada-audio`):** `public.scans` persistence (with explicit `service_role` `GRANT`), private image upload (`page-1.jpg`), private WAV upload (`summary-kn.wav`), and signed URL fetches (`200 OK`).
+- **Sarvam Kannada TTS (`bulbul:v4-flash`, `chaitra_kn_conversation`):** Live synthesis verified (`22.32 s` mono 16-bit PCM WAV, `22,050 Hz`, `984,356` bytes, `RIFF`/`WAVE`).
+- **Android Remote Audio Playback & WhatsApp Deep Link:** `expo-audio` streamed the signed Supabase WAV (`0:22`) on `Pixel_5` with verified **Play → Pause → Resume** (no on-device fallback label); `wa.me` deep link opened Chrome cleanly without sending a message.
+
+### Not Yet Live Verified
+- **Supplier Quote Gemini Extraction:** `_GeminiQuotePayload` passes offline schema checks (`t_schema()`), but has not yet been tested live against Gemini.
+- **Combined Fresh `POST /api/scan` with `chaitra_kn_conversation`:** The first live `POST /api/scan` used legacy `anushka` (which returned HTTP 400 and fell back to `expo-speech`); the corrected `chaitra_kn_conversation` voice was verified via controlled backfill onto that scan and live `Pixel_5` playback, not yet inside a single fresh `POST /api/scan`.
+- **Physical Android Camera Capture:** Emulator verified gallery upload and `expo-image-manipulator` compression only; real hardware `expo-camera` autofocus, flash, and lighting remain untested.
+- **Representative Real-World Document Benchmark:** Synthetic testing is **not** real-world benchmark validation. Metrics from `--mock` runs verify pipeline wiring and deterministic rules only; real omission catch-rate and handwriting accuracy require curated redacted phone photos under `eval/dataset/` and `eval/ground_truth.json`.
+- **Python Runtime Note:** Backend declares `requires-python >= 3.11`; native Windows verification ran cleanly under Python `3.14.7` (earlier WSL verification ran under Python `3.10.12` with `MOCK_AI=true`).

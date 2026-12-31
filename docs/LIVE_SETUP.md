@@ -24,11 +24,11 @@ This guide explains how to configure Kavach for live **Google Gemini Vision**, *
 
 1. **Google Gemini API (`GEMINI_API_KEY`):**
    - Go to **Google AI Studio** (`aistudio.google.com`) -> **Get API key** -> **Create API key**.
-   - Default model configured in code: `gemini-2.5-flash` (`GEMINI_MODEL`).
+   - Default model configured in code: `gemini-3.5-flash-lite` (`GEMINI_MODEL`).
 2. **Sarvam AI TTS (`SARVAM_API_KEY`):**
    - Go to **Sarvam AI Developer Dashboard** -> **API Subscription Keys**.
    - Used via `https://api.sarvam.ai/text-to-speech` with header `api-subscription-key` (`backend/app/tts.py`).
-   - Default model and speaker: `bulbul:v4-flash` (`SARVAM_TTS_MODEL`) and `anushka` (`SARVAM_TTS_SPEAKER`).
+   - Default model and speaker: `bulbul:v4-flash` (`SARVAM_TTS_MODEL`) and `chaitra_kn_conversation` (`SARVAM_TTS_SPEAKER`).
 3. **Supabase (`SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`):**
    - Open your **Supabase Project Dashboard** -> **Project Settings** -> **API**.
    - Copy **Project URL** -> `SUPABASE_URL` and the **`service_role`** secret -> `SUPABASE_SERVICE_ROLE_KEY` (never use the `anon` key in place of `service_role`, because RLS denies direct `anon` reads/writes).
@@ -63,11 +63,11 @@ Edit `backend/.env`:
 ```env
 MOCK_AI=false
 GEMINI_API_KEY=<your-gemini-api-key>
-GEMINI_MODEL=gemini-2.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 
 SARVAM_API_KEY=<your-sarvam-api-key>
 SARVAM_TTS_MODEL=bulbul:v4-flash
-SARVAM_TTS_SPEAKER=anushka
+SARVAM_TTS_SPEAKER=chaitra_kn_conversation
 SARVAM_TTS_PER_FINDING=false
 
 SUPABASE_URL=https://<your-project-ref>.supabase.co
@@ -160,12 +160,21 @@ Wait to test live services until automated offline checks already pass:
   - Cause: Used `localhost` on device, backend bound to `127.0.0.1`, or Windows/macOS firewall blocks port `8000`.
   - Fix: Bind `uvicorn` to `--host 0.0.0.0`, use your host's LAN IP (or HTTPS tunnel) in `mobile/.env`, and allow TCP `8000` on your local firewall; if using `LocalScanStore` behind a tunnel, set `PUBLIC_BASE_URL` in `backend/.env`.
 - **Sarvam audio falls back to mobile `expo-speech`:**
-  - Cause: `SARVAM_API_KEY` is unset, `anushka` speaker / model mismatch, text truncated >1500 chars, or transient network error (logged sanitized as `Sarvam TTS request failed: <ExceptionType>`).
+  - Cause: `SARVAM_API_KEY` is unset, speaker/model mismatch (use a `bulbul:v4-flash` persona ID such as `chaitra_kn_conversation`), text truncated >1500 chars, or transient network error (logged sanitized with status code and error category).
   - Fix: Confirm `SARVAM_API_KEY`, `SARVAM_TTS_MODEL=bulbul:v4-flash`, and speaker validity in Sarvam dashboard; check network reachability to `https://api.sarvam.ai/text-to-speech`.
 - **502 `"Document extraction failed"` from `/api/scan`:**
   - Cause: Invalid `GEMINI_API_KEY`, unsupported `GEMINI_MODEL`, rate limit, or schema validation failure from Gemini. Server logs print only `Vision-LLM extraction failed: <ExceptionType>` without leaking keys.
 - **`StorageError` / `"Failed to persist scan"` on Supabase mode:**
-  - Cause: Forgot to run `supabase/schema.sql`, missing private buckets `scan-images` / `kannada-audio`, or used `anon` key instead of `service_role` key.
+  - Cause: Forgot to run `supabase/schema.sql`, missing private buckets `scan-images` / `kannada-audio`, missing table privileges (`42501: permission denied for table scans` if `grant select, insert, update, delete on table public.scans to service_role;` was not applied), or used `anon` key instead of `service_role` key.
+- **Android emulator API URL:**
+  - Use `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env` when running on the Android emulator (host `127.0.0.1:8000` is reached as `10.0.2.2:8000` from the emulator).
 - **Expo Web CORS error in browser console:**
   - Cause: Origin mismatch against `ALLOWED_ORIGINS`.
   - Fix: Add your exact origin (e.g., `http://localhost:8081`) to comma-separated `ALLOWED_ORIGINS` in `backend/.env`.
+
+---
+
+## 9. Live Integration Verification Status
+
+- **Live verified (synthetic `shop_lease` document on `Pixel_5` emulator, Expo Go `58.0.7`):** OpenCV legibility (`POST /api/legibility`), Gemini `gemini-3.5-flash-lite` shop lease extraction, deterministic calculations (`₹25,000` printed vs. `₹39,670/mo` true monthly cost), Supabase Postgres + private `scan-images`/`kannada-audio` storage & signed URLs, Sarvam `bulbul:v4-flash` with `chaitra_kn_conversation` (`22.32 s` WAV), Android remote `expo-audio` playback (**Play → Pause → Resume**), and `wa.me` deep linking.
+- **Not yet live verified:** `supplier_quote` Gemini extraction, combined fresh `POST /api/scan` with `chaitra_kn_conversation` (audio was verified via controlled backfill onto the existing scan), physical Android camera capture, and a representative real-world document benchmark (synthetic tests are **not** real-world benchmark validation).
