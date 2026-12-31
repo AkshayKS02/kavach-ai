@@ -80,6 +80,7 @@ export default function CameraScreen() {
   const cameraRef = useRef<CameraView | null>(null);
   const legibilityTokensRef = useRef<Record<string, number>>({});
   const tokenCounterRef = useRef(0);
+  const submittingRef = useRef(false);
 
   const [permission, requestPermission] = useCameraPermissions();
   const [flashEnabled, setFlashEnabled] = useState(false);
@@ -343,11 +344,16 @@ export default function CameraScreen() {
   };
 
   const handleAnalyze = async () => {
-    if (!canAnalyze) return;
+    if (!canAnalyze || submittingRef.current) return;
 
     if (isMockMode) {
-      const report = addMockScan(docType, pages);
-      router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+      submittingRef.current = true;
+      try {
+        const report = addMockScan(docType, pages);
+        router.replace({ pathname: '/report/[id]', params: { id: report.id } });
+      } finally {
+        submittingRef.current = false;
+      }
       return;
     }
 
@@ -364,6 +370,7 @@ export default function CameraScreen() {
       return;
     }
 
+    submittingRef.current = true;
     try {
       setSubmitting(true);
       setScanError(null);
@@ -382,6 +389,7 @@ export default function CameraScreen() {
         err instanceof Error && err.message ? err.message : s.scanFailedBody;
       setScanError(message);
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };

@@ -757,6 +757,164 @@ async function main() {
       );
     });
 
+    // 16. Expo Go Android double-encoded %2540 file:// URI single-decode retry + XHR fallback
+    await check('multipart upload retries single-decoded %2540 file:// URI, preserves bytes, and handles XHR fallback/errors', async () => {
+      const sampleBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x11, 0x22]);
+      const seenFileUris = [];
+      let capturedUploadPart = null;
+      const fakeFetchDecode = async (url, init) => {
+        const u = String(url);
+        if (u.startsWith('file:///')) {
+          seenFileUris.push(u);
+          if (u.includes('%2540')) {
+            return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => sampleBytes.slice().buffer,
+          };
+        }
+        const body = init?.body;
+        if (body && typeof body.get === 'function') {
+          capturedUploadPart = body.get('file');
+        }
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(mockMod.MOCK_LEGIBILITY_CLEAR),
+        };
+      };
+
+      const clientDecode = apiMod.createApiClient({
+        baseUrl: 'https://kavach.test',
+        useMock: false,
+        fetchImpl: fakeFetchDecode,
+      });
+      await clientDecode.checkLegibility(
+        {
+          uri: 'file:///data/user/0/host.exp.exponent/cache/%2540owner%252Fkavach/page1.jpg',
+          name: 'page1.jpg',
+          type: 'image/jpeg',
+        },
+        1
+      );
+      assert.equal(seenFileUris.length, 2);
+      assert.ok(seenFileUris[0].includes('%2540'));
+      assert.ok(seenFileUris[1].includes('%40') && !seenFileUris[1].includes('%2540'));
+      assert.ok(capturedUploadPart, 'Outgoing multipart FormData must include file part');
+      const uploadedBytes =
+        typeof capturedUploadPart.bytes === 'function'
+          ? new Uint8Array(await capturedUploadPart.bytes())
+          : new Uint8Array(await capturedUploadPart.arrayBuffer());
+      assert.deepEqual(Array.from(uploadedBytes), Array.from(sampleBytes));
+
+      // Verify XMLHttpRequest fallback on local file:// URI AND failure handling on non-0/non-200 status.
+      const prevXhr = globalThis.XMLHttpRequest;
+      let xhrOpenedUri = null;
+      let mockXhrStatus = 0;
+      let capturedXhrPart = null;
+      class MockXhr {
+        open(_method, uri) {
+          xhrOpenedUri = uri;
+        }
+        send() {
+          this.status = mockXhrStatus;
+          this.response = sampleBytes.slice().buffer;
+          this.onload?.();
+        }
+      }
+      globalThis.XMLHttpRequest = MockXhr;
+      try {
+        const fakeFetchRejectFile = async (url, init) => {
+          const u = String(url);
+          if (u.startsWith('file:///')) {
+            throw new TypeError('Network request failed for file URI');
+          }
+          if (init?.body && typeof init.body.get === 'function') {
+            capturedXhrPart = init.body.get('file');
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify(mockMod.MOCK_LEGIBILITY_CLEAR),
+          };
+        };
+        const clientXhr = apiMod.createApiClient({
+          baseUrl: 'https://kavach.test',
+          useMock: false,
+          fetchImpl: fakeFetchRejectFile,
+        });
+        await clientXhr.checkLegibility(
+          { uri: 'file:///cache/local-page.jpg', name: 'local-page.jpg', type: 'image/jpeg' },
+          1
+        );
+        assert.equal(xhrOpenedUri, 'file:///cache/local-page.jpg');
+        assert.ok(capturedXhrPart);
+        const xhrUploadedBytes =
+          typeof capturedXhrPart.bytes === 'function'
+            ? new Uint8Array(await capturedXhrPart.bytes())
+            : new Uint8Array(await capturedXhrPart.arrayBuffer());
+        assert.deepEqual(Array.from(xhrUploadedBytes), Array.from(sampleBytes));
+
+        // Non-0 / non-200 XHR status (e.g., 500) must reject with ApiError instead of uploading empty bytes.
+        mockXhrStatus = 500;
+        await assert.rejects(
+          () =>
+            clientXhr.checkLegibility(
+              { uri: 'file:///cache/bad-page.jpg', name: 'bad-page.jpg', type: 'image/jpeg' },
+              1
+            ),
+          (err) => err instanceof apiMod.ApiError && err.code === 'PARSE_ERROR'
+        );
+      } finally {
+        globalThis.XMLHttpRequest = prevXhr;
+      }
+    });
+
+    // 17. Beta safety guards: behavioral guard ordering, active JSX disclaimers, Android versionCode
+    await check('beta safety guards enforced in camera handler, home/history JSX, and app.json', () => {
+      const stripComments = (src) =>
+        src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+      const cameraSrc = stripComments(
+        fs.readFileSync(path.join(mobileRoot, 'app', 'camera.tsx'), 'utf8')
+      );
+      const handleAnalyzeStart = cameraSrc.indexOf('const handleAnalyze = async () =>');
+      assert.ok(handleAnalyzeStart >= 0, 'handleAnalyze handler must exist');
+      const handleAnalyzeBody = cameraSrc.slice(handleAnalyzeStart, handleAnalyzeStart + 1600);
+      const guardIdx = handleAnalyzeBody.indexOf('submittingRef.current)');
+      const lockIdx = handleAnalyzeBody.indexOf('submittingRef.current = true');
+      const firstAwaitIdx = handleAnalyzeBody.indexOf('await ');
+      assert.ok(guardIdx >= 0 && lockIdx >= 0 && firstAwaitIdx >= 0);
+      assert.ok(
+        guardIdx < firstAwaitIdx && lockIdx < firstAwaitIdx,
+        'submittingRef check and lock must run synchronously before first await'
+      );
+      assert.ok(handleAnalyzeBody.includes('submittingRef.current = false'));
+
+      for (const relPath of [
+        ['app', '(tabs)', 'index.tsx'],
+        ['app', '(tabs)', 'history.tsx'],
+      ]) {
+        const screenSrc = stripComments(
+          fs.readFileSync(path.join(mobileRoot, ...relPath), 'utf8')
+        );
+        const returnIdx = screenSrc.indexOf('return (');
+        assert.ok(returnIdx >= 0, `${relPath.join('/')} must return JSX`);
+        const jsxPortion = screenSrc.slice(returnIdx);
+        assert.ok(
+          jsxPortion.includes('{s.commercialFlagDisclaimer}'),
+          `${relPath.join('/')} must render s.commercialFlagDisclaimer inside returned JSX`
+        );
+      }
+
+      const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
+      assert.equal(typeof appJson?.expo?.android?.versionCode, 'number');
+      assert.ok(Number.isInteger(appJson.expo.android.versionCode));
+      assert.ok(appJson.expo.android.versionCode >= 1);
+    });
+
     console.log(`\nALL ${passed} WAVE 2 VERIFICATION CHECKS PASSED.`);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });

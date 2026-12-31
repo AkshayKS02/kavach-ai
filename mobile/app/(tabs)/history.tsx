@@ -169,6 +169,10 @@ export default function HistoryScreen() {
             />
           </View>
         )}
+
+        <Text style={[t('labelSm'), styles.disclaimer]}>
+          {s.commercialFlagDisclaimer}
+        </Text>
       </ScrollView>
     </AppContainer>
   );
@@ -273,5 +277,10 @@ const styles = StyleSheet.create({
   },
   errorText: {
     color: colors.onErrorContainer,
+  },
+  disclaimer: {
+    color: colors.onSurfaceVariant,
+    textAlign: 'center',
+    paddingHorizontal: spacing.gutterSm,
   },
 });
