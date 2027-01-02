@@ -18,6 +18,7 @@ from typing import Any, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
+from app.logging_utils import format_gemini_error_context
 from app.rules.models import (
     CounterpartyRole,
     EnterpriseActivity,
@@ -520,7 +521,13 @@ def extract_document(
     except ExtractionError:
         raise
     except Exception as exc:  # noqa: BLE001 — sanitize external SDK errors
-        logger.error("Vision-LLM extraction failed: %s", type(exc).__name__)
+        ctx = format_gemini_error_context(exc, api_key=settings.gemini_api_key)
+        logger.error(
+            "Vision-LLM extraction failed: type=%s code=%s status=%s",
+            ctx["exc_type"],
+            ctx["code"],
+            ctx["status"],
+        )
         raise ExtractionError("Document extraction failed") from exc
 
     if doc_type == DocType.SHOP_LEASE:

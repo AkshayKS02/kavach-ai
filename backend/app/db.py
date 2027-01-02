@@ -78,7 +78,7 @@ MAX_STORAGE_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB (`scan-images` bucket ceiling)
 MAX_STORAGE_AUDIO_BYTES = 10 * 1024 * 1024  # 10 MB (`kannada-audio` bucket ceiling)
 MAX_STORAGE_IMAGE_WIDTH = 1600
 
-_SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9._-]+\Z")
 _ALLOWED_IMAGE_FORMATS = {
     "JPEG": ("image/jpeg", "jpg"),
     "PNG": ("image/png", "png"),
@@ -94,6 +94,10 @@ class DeviceConflictError(StorageError):
     """Raised on duplicate device registration or concurrent token-rotation conflict."""
 
 
+class DeviceRevokedError(StorageError):
+    """Raised when attempting to persist a scan for a revoked device."""
+
+
 @dataclass(frozen=True)
 class PreparedBlob:
     """Validated/compressed binary object ready for storage upload."""
@@ -101,6 +105,92 @@ class PreparedBlob:
     data: bytes
     content_type: str
     extension: str
+
+
+@dataclass(frozen=True)
+class ScanDeleteResult:
+    """Result of deleting one owned scan and its private storage objects."""
+
+    deleted: bool
+    deleted_blobs: int = 0
+    failed_blobs: int = 0
+    skipped_invalid_keys: int = 0
+
+
+@dataclass(frozen=True)
+class ExpiredScanCandidate:
+    """Minimal metadata for dry-run and retention purge execution (no PII/content)."""
+
+    id: str
+    device_id: str
+    created_at: datetime
+    blob_count: int
+
+
+def is_owned_storage_key(key: Any, device_id: str, scan_id: str) -> bool:
+    """Strictly verify a storage key matches `{device_id}/{scan_id}/{filename}`.
+
+    Rejects newlines, carriage returns, tabs, control chars, leading/trailing
+    whitespace, alternate separators, traversal segments, and foreign IDs.
+    """
+    if not isinstance(key, str) or not key:
+        return False
+    if "\\" in key or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        return False
+    if key != key.strip():
+        return False
+    parts = key.split("/")
+    if len(parts) != 3:
+        return False
+    owner, sid, filename = parts
+    try:
+        safe_owner = sanitize_path_segment(device_id, "device_id")
+        safe_scan = sanitize_path_segment(scan_id, "scan_id")
+    except ValueError:
+        return False
+    if owner != safe_owner or sid != safe_scan:
+        return False
+    if not filename or len(filename) > 128:
+        return False
+    if filename in (".", "..") or ".." in filename or filename.startswith("-"):
+        return False
+    if not _SAFE_SEGMENT_RE.match(filename):
+        return False
+    return True
+
+
+def _collect_owned_scan_keys(
+    device_id: str,
+    scan_id: str,
+    image_keys: list[str],
+    summary_key: Optional[str],
+    raw_findings: list[dict[str, Any]],
+) -> tuple[dict[str, list[str]], int]:
+    """Group deduplicated, ownership-validated object keys by bucket."""
+    by_bucket: dict[str, list[str]] = {IMAGE_BUCKET: [], AUDIO_BUCKET: []}
+    seen: set[tuple[str, str]] = set()
+    skipped = 0
+
+    def _add(bucket: str, key: Any) -> None:
+        nonlocal skipped
+        if key is None or key == "":
+            return
+        if not is_owned_storage_key(key, device_id, scan_id):
+            skipped += 1
+            return
+        pair = (bucket, key)
+        if pair not in seen:
+            seen.add(pair)
+            by_bucket[bucket].append(key)
+
+    for key in image_keys:
+        _add(IMAGE_BUCKET, key)
+    _add(AUDIO_BUCKET, summary_key)
+    for item in raw_findings:
+        if isinstance(item, dict):
+            _add(AUDIO_BUCKET, item.get("audio_url"))
+
+    return by_bucket, skipped
 
 
 def sanitize_path_segment(value: str, field_name: str = "identifier") -> str:
@@ -221,6 +311,7 @@ class ScanStore(Protocol):
         summary_audio: Optional[PreparedBlob],
         finding_audios: dict[str, PreparedBlob],
         base_url: Optional[str] = None,
+        require_active_device: bool = False,
     ) -> ScanReport: ...
 
     def list_scans(self, device_id: str) -> list[ScanSummary]: ...
@@ -244,6 +335,16 @@ class ScanStore(Protocol):
     ) -> DeviceRecord: ...
 
     def revoke_device(self, device_id: str) -> bool: ...
+
+    def is_device_active(self, device_id: str) -> bool: ...
+
+    def delete_scan(self, scan_id: str, device_id: str) -> ScanDeleteResult: ...
+
+    def list_expired_scans(
+        self,
+        cutoff: datetime,
+        limit: int = 100,
+    ) -> list[ExpiredScanCandidate]: ...
 
 
 def _prepare_storage_keys(
@@ -300,6 +401,7 @@ class LocalScanStore:
         self._signed_url_ttl = max(1, int(signed_url_ttl_seconds))
         self._media_signing_secret = media_signing_secret or secrets.token_urlsafe(32)
         self._lock = threading.Lock()
+        self.last_skipped_invalid_timestamps = 0
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self._init_schema()
@@ -424,13 +526,21 @@ class LocalScanStore:
         summary_audio: Optional[PreparedBlob],
         finding_audios: dict[str, PreparedBlob],
         base_url: Optional[str] = None,
+        require_active_device: bool = False,
     ) -> ScanReport:
         image_entries, summary_entry, finding_entries = _prepare_storage_keys(
             report, image_blobs, summary_audio, finding_audios
         )
 
-        # Fail fast on duplicate scan IDs before writing any blobs to disk.
+        # Fail fast on duplicate scan IDs or revoked device before writing any blobs.
         with self._lock, closing(self._connect()) as conn:
+            if require_active_device:
+                dev_row = conn.execute(
+                    "select revoked_at from devices where device_id = ? limit 1",
+                    (report.device_id,),
+                ).fetchone()
+                if dev_row is None or dev_row["revoked_at"] is not None:
+                    raise DeviceRevokedError("Device has been revoked.")
             exists = conn.execute(
                 "select 1 from scans where id = ? limit 1",
                 (report.id,),
@@ -474,35 +584,47 @@ class LocalScanStore:
             created_iso = _utc_iso(report.created_at)
 
             with self._lock, closing(self._connect()) as conn:
-                conn.execute(
-                    """
-                    insert into scans (
-                        id, device_id, title, doc_type, business_profile, created_at,
-                        image_urls, audio_summary_url, audio_summary_text_en,
-                        audio_summary_text_kn, cost_breakdown, findings,
-                        walk_away_count, missing_count, true_monthly_cost, status_badge
-                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        report.id,
-                        report.device_id,
-                        report.title,
-                        report.doc_type.value,
-                        report.business_profile.value,
-                        created_iso,
-                        json.dumps(image_keys),
-                        summary_key,
-                        report.audio_summary_text_en,
-                        report.audio_summary_text_kn,
-                        json.dumps(_encode_cost_breakdown_envelope(report)),
-                        json.dumps([f.model_dump(mode="json") for f in stored_findings]),
-                        summary.walk_away_count,
-                        summary.missing_count,
-                        summary.true_monthly_cost,
-                        summary.status_badge.value,
-                    ),
-                )
-                conn.commit()
+                conn.execute("begin immediate")
+                try:
+                    if require_active_device:
+                        dev_row = conn.execute(
+                            "select revoked_at from devices where device_id = ? limit 1",
+                            (report.device_id,),
+                        ).fetchone()
+                        if dev_row is None or dev_row["revoked_at"] is not None:
+                            raise DeviceRevokedError("Device has been revoked.")
+                    conn.execute(
+                        """
+                        insert into scans (
+                            id, device_id, title, doc_type, business_profile, created_at,
+                            image_urls, audio_summary_url, audio_summary_text_en,
+                            audio_summary_text_kn, cost_breakdown, findings,
+                            walk_away_count, missing_count, true_monthly_cost, status_badge
+                        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            report.id,
+                            report.device_id,
+                            report.title,
+                            report.doc_type.value,
+                            report.business_profile.value,
+                            created_iso,
+                            json.dumps(image_keys),
+                            summary_key,
+                            report.audio_summary_text_en,
+                            report.audio_summary_text_kn,
+                            json.dumps(_encode_cost_breakdown_envelope(report)),
+                            json.dumps([f.model_dump(mode="json") for f in stored_findings]),
+                            summary.walk_away_count,
+                            summary.missing_count,
+                            summary.true_monthly_cost,
+                            summary.status_badge.value,
+                        ),
+                    )
+                    conn.execute("commit")
+                except Exception:
+                    conn.execute("rollback")
+                    raise
         except Exception as exc:
             for path in written_paths:
                 try:
@@ -702,6 +824,15 @@ class LocalScanStore:
             raise DeviceConflictError("Device not found after rotation")
         return self._row_to_device(row)
 
+    def is_device_active(self, device_id: str) -> bool:
+        clean_device = validate_device_id(device_id)
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                "select revoked_at from devices where device_id = ? limit 1",
+                (clean_device,),
+            ).fetchone()
+        return row is not None and row["revoked_at"] is None
+
     def revoke_device(self, device_id: str) -> bool:
         clean_device = validate_device_id(device_id)
         now_iso = _utc_iso(datetime.now(timezone.utc))
@@ -717,6 +848,150 @@ class LocalScanStore:
             conn.commit()
             return cur.rowcount == 1
 
+    def _resolve_owned_blob_path(self, bucket: str, key: str) -> Optional[Path]:
+        if bucket not in ALLOWED_BUCKETS:
+            return None
+        bucket_root = (self.storage_dir / bucket).resolve()
+        candidate = (bucket_root / key).resolve()
+        if not candidate.is_relative_to(bucket_root):
+            return None
+        return candidate
+
+    def delete_scan(self, scan_id: str, device_id: str) -> ScanDeleteResult:
+        clean_device = validate_device_id(device_id)
+        try:
+            safe_scan_id = sanitize_path_segment(scan_id, "scan_id")
+        except ValueError:
+            return ScanDeleteResult(deleted=False)
+        with self._lock, closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                select id, device_id, image_urls, audio_summary_url, findings
+                from scans
+                where id = ? and device_id = ?
+                limit 1
+                """,
+                (safe_scan_id, clean_device),
+            ).fetchone()
+
+        if row is None:
+            return ScanDeleteResult(deleted=False)
+
+        image_keys: list[str] = json.loads(row["image_urls"] or "[]")
+        summary_key: Optional[str] = row["audio_summary_url"]
+        raw_findings: list[dict[str, Any]] = json.loads(row["findings"] or "[]")
+        by_bucket, skipped_invalid = _collect_owned_scan_keys(
+            clean_device, row["id"], image_keys, summary_key, raw_findings
+        )
+        if skipped_invalid > 0:
+            logger.warning(
+                "Skipped %d invalid/unowned storage key(s) while deleting scan %s",
+                skipped_invalid,
+                row["id"],
+            )
+
+        deleted_blobs = 0
+        failed_blobs = 0
+        for bucket, keys in by_bucket.items():
+            for key in keys:
+                path = self._resolve_owned_blob_path(bucket, key)
+                if path is None:
+                    skipped_invalid += 1
+                    continue
+                try:
+                    if path.exists():
+                        path.unlink()
+                        deleted_blobs += 1
+                except OSError as exc:
+                    failed_blobs += 1
+                    logger.warning(
+                        "Local blob delete failed for scan %s in bucket %s: %s",
+                        row["id"],
+                        bucket,
+                        type(exc).__name__,
+                    )
+
+        # Keep DB row intact on partial storage failure so retry can finish cleanup cleanly.
+        if failed_blobs > 0:
+            raise StorageError(
+                f"Partial storage cleanup failure for scan ({failed_blobs} object(s) failed)."
+            )
+
+        try:
+            with self._lock, closing(self._connect()) as conn:
+                cur = conn.execute(
+                    "delete from scans where id = ? and device_id = ?",
+                    (safe_scan_id, clean_device),
+                )
+                conn.commit()
+        except sqlite3.Error as exc:
+            logger.error(
+                "Local db_delete_failed after storage cleanup for scan %s: %s",
+                safe_scan_id,
+                type(exc).__name__,
+            )
+            raise StorageError("Database delete failed after storage cleanup.") from exc
+        if cur.rowcount != 1:
+            return ScanDeleteResult(deleted=False, deleted_blobs=deleted_blobs)
+
+        return ScanDeleteResult(
+            deleted=True,
+            deleted_blobs=deleted_blobs,
+            failed_blobs=0,
+            skipped_invalid_keys=skipped_invalid,
+        )
+
+    def list_expired_scans(
+        self,
+        cutoff: datetime,
+        limit: int = 100,
+    ) -> list[ExpiredScanCandidate]:
+        safe_limit = max(1, min(1000, int(limit)))
+        cutoff_utc = cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=timezone.utc)
+        cutoff_utc = cutoff_utc.astimezone(timezone.utc)
+        with self._lock, closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                select id, device_id, created_at, image_urls, audio_summary_url, findings
+                from scans
+                order by created_at asc
+                """
+            ).fetchall()
+
+        candidates: list[ExpiredScanCandidate] = []
+        skipped_invalid_ts = 0
+        for row in rows:
+            raw_created = row["created_at"]
+            try:
+                if raw_created is None or (isinstance(raw_created, str) and not raw_created.strip()):
+                    raise ValueError("missing created_at")
+                created = _parse_dt(raw_created)
+            except (TypeError, ValueError):
+                skipped_invalid_ts += 1
+                logger.warning("Skipping scan with malformed created_at during retention listing")
+                continue
+            if created > cutoff_utc:
+                continue
+            image_keys: list[str] = json.loads(row["image_urls"] or "[]")
+            summary_key: Optional[str] = row["audio_summary_url"]
+            raw_findings: list[dict[str, Any]] = json.loads(row["findings"] or "[]")
+            by_bucket, _ = _collect_owned_scan_keys(
+                row["device_id"], row["id"], image_keys, summary_key, raw_findings
+            )
+            blob_count = sum(len(keys) for keys in by_bucket.values())
+            candidates.append(
+                ExpiredScanCandidate(
+                    id=row["id"],
+                    device_id=row["device_id"],
+                    created_at=created,
+                    blob_count=blob_count,
+                )
+            )
+            if len(candidates) >= safe_limit:
+                break
+        self.last_skipped_invalid_timestamps = skipped_invalid_ts
+        return candidates
+
 
 class SupabaseScanStore:
     """Supabase Postgres + private Storage client using service role key."""
@@ -731,6 +1006,7 @@ class SupabaseScanStore:
 
         self._client = create_client(settings.supabase_url, settings.supabase_service_role_key)
         self._signed_url_ttl = settings.storage_signed_url_ttl_seconds
+        self.last_skipped_invalid_timestamps = 0
 
     def _upload_blob(self, bucket: str, key: str, blob: PreparedBlob) -> None:
         # Never overwrite an existing object on duplicate key collision.
@@ -783,8 +1059,11 @@ class SupabaseScanStore:
         summary_audio: Optional[PreparedBlob],
         finding_audios: dict[str, PreparedBlob],
         base_url: Optional[str] = None,
+        require_active_device: bool = False,
     ) -> ScanReport:
         _ = base_url
+        if require_active_device and not self.is_device_active(report.device_id):
+            raise DeviceRevokedError("Device has been revoked.")
         image_entries, summary_entry, finding_entries = _prepare_storage_keys(
             report, image_blobs, summary_audio, finding_audios
         )
@@ -849,6 +1128,22 @@ class SupabaseScanStore:
                 "status_badge": summary.status_badge.value,
             }
             self._client.table("scans").insert(row).execute()
+            if require_active_device and not self.is_device_active(report.device_id):
+                # Compensating rollback if revoke committed during the upload/insert window.
+                try:
+                    self._client.table("scans").delete().eq("id", report.id).eq(
+                        "device_id", report.device_id
+                    ).execute()
+                except Exception as rollback_exc:  # noqa: BLE001
+                    logger.error(
+                        "Supabase compensating row rollback failed for scan %s: %s",
+                        report.id,
+                        type(rollback_exc).__name__,
+                    )
+                self._remove_blobs_quietly(uploaded_by_bucket, scan_id=report.id)
+                raise DeviceRevokedError("Device has been revoked.")
+        except DeviceRevokedError:
+            raise
         except Exception as exc:  # noqa: BLE001 — never leak credentials or SDK internals
             self._remove_blobs_quietly(uploaded_by_bucket, scan_id=report.id)
             logger.error("Supabase save_scan failed for scan %s: %s", report.id, type(exc).__name__)
@@ -1044,6 +1339,22 @@ class SupabaseScanStore:
             raise DeviceConflictError("Device token rotation conflict or device revoked")
         return self._dict_to_device(rows[0])
 
+    def is_device_active(self, device_id: str) -> bool:
+        clean_device = validate_device_id(device_id)
+        try:
+            response = (
+                self._client.table("devices")
+                .select("revoked_at")
+                .eq("device_id", clean_device)
+                .limit(1)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase is_device_active failed: %s", type(exc).__name__)
+            raise StorageError("Failed to verify device status") from exc
+        return bool(rows) and rows[0].get("revoked_at") is None
+
     def revoke_device(self, device_id: str) -> bool:
         clean_device = validate_device_id(device_id)
         now_iso = _utc_iso(datetime.now(timezone.utc))
@@ -1059,6 +1370,143 @@ class SupabaseScanStore:
         except Exception as exc:  # noqa: BLE001
             logger.error("Supabase revoke_device failed: %s", type(exc).__name__)
             raise StorageError("Failed to revoke device") from exc
+
+    def delete_scan(self, scan_id: str, device_id: str) -> ScanDeleteResult:
+        clean_device = validate_device_id(device_id)
+        if not _is_valid_uuid(scan_id):
+            return ScanDeleteResult(deleted=False)
+
+        try:
+            response = (
+                self._client.table("scans")
+                .select("id, device_id, image_urls, audio_summary_url, findings")
+                .eq("id", scan_id)
+                .eq("device_id", clean_device)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase delete_scan lookup failed: %s", type(exc).__name__)
+            raise StorageError("Failed to delete scan") from exc
+
+        if not rows:
+            return ScanDeleteResult(deleted=False)
+
+        row = rows[0]
+        image_keys: list[str] = row.get("image_urls") or []
+        summary_key: Optional[str] = row.get("audio_summary_url")
+        raw_findings: list[dict[str, Any]] = row.get("findings") or []
+        by_bucket, skipped_invalid = _collect_owned_scan_keys(
+            clean_device, row["id"], image_keys, summary_key, raw_findings
+        )
+        if skipped_invalid > 0:
+            logger.warning(
+                "Skipped %d invalid/unowned storage key(s) while deleting scan %s",
+                skipped_invalid,
+                row["id"],
+            )
+
+        deleted_blobs = 0
+        failed_blobs = 0
+        for bucket, keys in by_bucket.items():
+            if not keys:
+                continue
+            try:
+                removed = self._client.storage.from_(bucket).remove(keys)
+                if isinstance(removed, list):
+                    deleted_blobs += len(removed)
+                else:
+                    deleted_blobs += len(keys)
+            except Exception as exc:  # noqa: BLE001 — preserve DB row for retry
+                failed_blobs += len(keys)
+                logger.warning(
+                    "Supabase storage delete failed for scan %s in bucket %s (%d keys): %s",
+                    row["id"],
+                    bucket,
+                    len(keys),
+                    type(exc).__name__,
+                )
+
+        # Keep DB row intact on partial storage failure so retry can finish cleanup cleanly.
+        if failed_blobs > 0:
+            raise StorageError(
+                f"Partial storage cleanup failure for scan ({failed_blobs} object(s) failed)."
+            )
+
+        try:
+            del_resp = (
+                self._client.table("scans")
+                .delete()
+                .eq("id", scan_id)
+                .eq("device_id", clean_device)
+                .execute()
+            )
+            deleted_rows = del_resp.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error(
+                "Supabase db_delete_failed after storage cleanup for scan %s: %s",
+                scan_id,
+                type(exc).__name__,
+            )
+            raise StorageError("Database delete failed after storage cleanup.") from exc
+
+        if not deleted_rows:
+            return ScanDeleteResult(deleted=False, deleted_blobs=deleted_blobs)
+
+        return ScanDeleteResult(
+            deleted=True,
+            deleted_blobs=deleted_blobs,
+            failed_blobs=0,
+            skipped_invalid_keys=skipped_invalid,
+        )
+
+    def list_expired_scans(
+        self,
+        cutoff: datetime,
+        limit: int = 100,
+    ) -> list[ExpiredScanCandidate]:
+        safe_limit = max(1, min(1000, int(limit)))
+        cutoff_iso = _utc_iso(cutoff)
+        try:
+            response = (
+                self._client.table("scans")
+                .select("id, device_id, created_at, image_urls, audio_summary_url, findings")
+                .lte("created_at", cutoff_iso)
+                .order("created_at", desc=False)
+                .limit(safe_limit)
+                .execute()
+            )
+            rows = response.data or []
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Supabase list_expired_scans failed: %s", type(exc).__name__)
+            raise StorageError("Failed to list expired scans") from exc
+
+        candidates: list[ExpiredScanCandidate] = []
+        skipped_invalid_ts = 0
+        for row in rows:
+            try:
+                created = _parse_dt(row.get("created_at"))
+            except (TypeError, ValueError):
+                skipped_invalid_ts += 1
+                logger.warning("Skipping Supabase scan with malformed created_at during retention listing")
+                continue
+            by_bucket, _ = _collect_owned_scan_keys(
+                row["device_id"],
+                row["id"],
+                row.get("image_urls") or [],
+                row.get("audio_summary_url"),
+                row.get("findings") or [],
+            )
+            candidates.append(
+                ExpiredScanCandidate(
+                    id=row["id"],
+                    device_id=row["device_id"],
+                    created_at=created,
+                    blob_count=sum(len(keys) for keys in by_bucket.values()),
+                )
+            )
+        self.last_skipped_invalid_timestamps = skipped_invalid_ts
+        return candidates
 
 
 def create_store(settings: Settings, media_signing_secret: Optional[str] = None) -> ScanStore:

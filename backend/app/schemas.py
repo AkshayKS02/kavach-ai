@@ -246,6 +246,27 @@ class DeviceCredentialsResponse(BaseModel):
     token_type: Literal["Bearer"] = "Bearer"
 
 
+class ScanDeleteResponse(BaseModel):
+    """Response contract for owner-authorized DELETE /api/scans/{scan_id}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deleted: Literal[True] = True
+    scan_id: str
+    deleted_blobs: int = Field(default=0, ge=0)
+
+
+class DeviceDeleteResponse(BaseModel):
+    """Response contract for owner-authorized DELETE /api/devices/me."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["revoked", "revoked_partial_cleanup"]
+    device_revoked: bool
+    deleted_scans: int = Field(default=0, ge=0)
+    failed_scans: int = Field(default=0, ge=0)
+
+
 class ScanSummary(BaseModel):
     """Locked summary contract returned by GET /api/scans?device_id=<id>."""
 

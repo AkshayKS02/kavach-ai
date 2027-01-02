@@ -27,6 +27,7 @@ from app.auth import (
 from app.config import Settings, load_settings
 from app.db import (
     DeviceConflictError,
+    DeviceRevokedError,
     LocalScanStore,
     PreparedBlob,
     ScanStore,
@@ -37,6 +38,7 @@ from app.db import (
 )
 from app.extractor import ExtractionError, ImageInput, extract_document
 from app.legibility import MAX_IMAGE_BYTES, check_legibility_bytes
+from app.logging_utils import configure_logging, redact_sensitive_text
 from app.rate_limit import (
     RateLimitCheck,
     RateLimiter,
@@ -52,10 +54,12 @@ from app.schemas import (
     BusinessProfile,
     CostBreakdown,
     DeviceCredentialsResponse,
+    DeviceDeleteResponse,
     DocType,
     Finding,
     FindingCategory,
     LegibilityResponse,
+    ScanDeleteResponse,
     ScanReport,
     ScanSummary,
 )
@@ -364,6 +368,7 @@ def create_app(
     rate_limiter: Optional[RateLimiter] = None,
 ) -> FastAPI:
     """Create and configure the Kavach FastAPI app instance."""
+    configure_logging()
     cfg = settings or load_settings()
 
     app = FastAPI(
@@ -397,7 +402,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=cfg.allowed_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
@@ -549,7 +554,25 @@ def create_app(
     ) -> ScanReport:
         _ = language  # Accepted per contract; responses always include bilingual EN + KN copy.
         active_settings: Settings = app.state.settings
-        clean_device_id = _resolve_device_id(request, device_id)
+        auth_ctx = _authenticate_bearer_if_present(request)
+        if auth_ctx is not None:
+            if device_id is not None and device_id.strip() and device_id.strip() != auth_ctx.device_id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Supplied device_id does not match authenticated device.",
+                )
+            clean_device_id = auth_ctx.device_id
+            require_active_device = True
+        else:
+            if _requires_strict_auth(active_settings):
+                raise _unauthorized("Missing bearer token.")
+            if device_id is None:
+                raise HTTPException(status_code=400, detail="Missing device_id.")
+            try:
+                clean_device_id = validate_device_id(device_id)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            require_active_device = False
 
         uploads = [*(files_bracket or []), *(files or [])]
         if not uploads:
@@ -718,7 +741,10 @@ def create_app(
                 summary_audio=summary_audio_blob,
                 finding_audios=finding_audio_blobs,
                 base_url=base_url,
+                require_active_device=require_active_device,
             )
+        except DeviceRevokedError as exc:
+            raise _unauthorized("Device token has been revoked.") from exc
         except StorageError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -755,6 +781,88 @@ def create_app(
         if report is None:
             raise HTTPException(status_code=404, detail="Scan not found.")
         return report
+
+    @app.delete("/api/scans/{scan_id}", response_model=ScanDeleteResponse)
+    def delete_scan_report(
+        request: Request,
+        scan_id: str,
+        auth: AuthContext = Depends(_require_authenticated_device),
+    ) -> ScanDeleteResponse:
+        store = _get_store(request.app)
+        safe_scan_id = redact_sensitive_text(scan_id, max_chars=64)
+        try:
+            result = store.delete_scan(scan_id, auth.device_id)
+        except StorageError as exc:
+            logger.error("Scan deletion failed for scan=%s error=%s", safe_scan_id, type(exc).__name__)
+            raise HTTPException(
+                status_code=502,
+                detail="Storage cleanup failed while deleting scan; please retry.",
+            ) from exc
+
+        if not result.deleted:
+            raise HTTPException(status_code=404, detail="Scan not found.")
+
+        logger.info(
+            "Scan deleted: scan_id=%s deleted_blobs=%d skipped_invalid=%d",
+            safe_scan_id,
+            result.deleted_blobs,
+            result.skipped_invalid_keys,
+        )
+        return ScanDeleteResponse(
+            scan_id=scan_id,
+            deleted_blobs=result.deleted_blobs,
+        )
+
+    @app.delete("/api/devices/me", response_model=DeviceDeleteResponse)
+    def delete_current_device(
+        request: Request,
+        purge_data: bool = Query(default=True),
+        auth: AuthContext = Depends(_require_authenticated_device),
+    ) -> JSONResponse:
+        store = _get_store(request.app)
+        try:
+            # Revoke first so concurrent requests with this bearer token stop immediately.
+            revoked = store.revoke_device(auth.device_id)
+        except StorageError as exc:
+            logger.error("Device revocation failed: %s", type(exc).__name__)
+            raise HTTPException(status_code=500, detail="Failed to revoke device.") from exc
+
+        deleted_scans = 0
+        failed_scans = 0
+        if purge_data:
+            try:
+                owned_scans = store.list_scans(auth.device_id)
+            except StorageError as exc:
+                logger.error("Device scan enumeration failed during delete: %s", type(exc).__name__)
+                owned_scans = []
+                failed_scans = 1
+            else:
+                for summary in owned_scans:
+                    try:
+                        del_res = store.delete_scan(summary.id, auth.device_id)
+                        if del_res.deleted:
+                            deleted_scans += 1
+                    except StorageError:
+                        failed_scans += 1
+
+        status_label: Literal["revoked", "revoked_partial_cleanup"] = (
+            "revoked" if failed_scans == 0 else "revoked_partial_cleanup"
+        )
+        status_code = 200 if failed_scans == 0 else 202
+        logger.info(
+            "Device revoked: newly_revoked=%s purge_data=%s deleted_scans=%d failed_scans=%d",
+            revoked,
+            purge_data,
+            deleted_scans,
+            failed_scans,
+        )
+        payload = DeviceDeleteResponse(
+            status=status_label,
+            device_revoked=True,
+            deleted_scans=deleted_scans,
+            failed_scans=failed_scans,
+        )
+        return JSONResponse(status_code=status_code, content=payload.model_dump())
 
     @app.get("/api/media/{bucket}/{owner_device_id}/{scan_id}/{filename}")
     def get_local_media(
