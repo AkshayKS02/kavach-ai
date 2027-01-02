@@ -412,6 +412,7 @@ export default function ReportScreen() {
             onSelectFinding={openFinding}
             language={language}
             findingIndexMap={findingIndexMap}
+            allowMockSheetFallback={isMockMode}
             imageRefreshing={mediaRefreshing && Boolean(failedImagePages[activePage])}
             imageLoadFailed={Boolean(failedImagePages[activePage])}
             onImageError={(failedUri) => {

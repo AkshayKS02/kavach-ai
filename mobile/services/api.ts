@@ -95,6 +95,7 @@ export interface SubmitScanParams {
 export interface ApiClientConfig {
   baseUrl?: string;
   useMock?: boolean;
+  isDev?: boolean;
   authToken?: string | null;
   fetchImpl?: typeof fetch;
   platformOS?: string;
@@ -103,6 +104,91 @@ export interface ApiClientConfig {
   scanTimeoutMs?: number;
   listTimeoutMs?: number;
   reportTimeoutMs?: number;
+}
+
+export interface ValidateBaseUrlResult {
+  ok: boolean;
+  baseUrl: string;
+  reason?: string;
+}
+
+const PLACEHOLDER_HOST_PATTERNS = [
+  /\.invalid$/i,
+  /\.example$/i,
+  /(?:^|\.)example\.(?:com|org|net)$/i,
+  /replace[-_]?with/i,
+  /your[-_]?service/i,
+  /your[-_]?backend/i,
+  /placeholder/i,
+];
+
+export function validateApiBaseUrl(
+  raw: string | null | undefined,
+  options?: { isDev?: boolean }
+): ValidateBaseUrlResult {
+  const cleaned = normalizeBaseUrl(raw);
+  if (!cleaned) {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL is not configured. Set EXPO_PUBLIC_API_URL or enable EXPO_PUBLIC_USE_MOCK=true.',
+    };
+  }
+  if (/[<>]/.test(cleaned)) {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL is still set to a placeholder value. Configure a real HTTPS backend URL before running this build.',
+    };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL is invalid. Configure a valid HTTPS backend URL.',
+    };
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL must use HTTPS (or HTTP in local development).',
+    };
+  }
+  if (parsed.username || parsed.password) {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL must not embed credentials.',
+    };
+  }
+  if (/[?#]/.test(cleaned) || parsed.search || parsed.hash) {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL must not include query strings or fragments.',
+    };
+  }
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname || PLACEHOLDER_HOST_PATTERNS.some((rx) => rx.test(hostname))) {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Backend URL is still set to a placeholder value. Configure a real HTTPS backend URL before running this build.',
+    };
+  }
+  const isDev = options?.isDev ?? isDevRuntime();
+  if (!isDev && parsed.protocol !== 'https:') {
+    return {
+      ok: false,
+      baseUrl: '',
+      reason: 'Release builds require an HTTPS backend URL. HTTP is allowed only in local development.',
+    };
+  }
+  return { ok: true, baseUrl: cleaned };
 }
 
 export function parseUseMockEnv(raw?: string | null): boolean {
@@ -147,17 +233,23 @@ export function buildApiUrl(
 /**
  * Resolves relative backend media paths (e.g. `/api/media/...?exp=...&sig=...`)
  * against the configured API base URL without duplicating existing query params.
- * Absolute `http://`, `https://`, and `file://` URLs are returned unchanged.
+ * Absolute `https://` and `file://` URLs are returned unchanged.
+ * Absolute `http://` media URLs are rejected (return null) in release builds.
  */
 export function resolveMediaUrl(
   url: string | null | undefined,
-  baseUrl: string
+  baseUrl: string,
+  options?: { isDev?: boolean }
 ): string | null {
   if (!url) return null;
   const trimmed = url.trim();
   if (!trimmed) return null;
-  if (/^(https?:\/\/|file:\/\/)/i.test(trimmed)) {
+  if (/^(https:\/\/|file:\/\/)/i.test(trimmed)) {
     return trimmed;
+  }
+  if (/^http:\/\//i.test(trimmed)) {
+    const isDev = options?.isDev ?? isDevRuntime();
+    return isDev ? trimmed : null;
   }
   const cleanBase = normalizeBaseUrl(baseUrl);
   if (!cleanBase) return trimmed;
@@ -167,16 +259,20 @@ export function resolveMediaUrl(
   return `${cleanBase}/${trimmed}`;
 }
 
-export function normalizeReportMediaUrls(report: ScanReport, baseUrl: string): ScanReport {
+export function normalizeReportMediaUrls(
+  report: ScanReport,
+  baseUrl: string,
+  options?: { isDev?: boolean }
+): ScanReport {
   return {
     ...report,
     image_urls: report.image_urls
-      .map((uri) => resolveMediaUrl(uri, baseUrl))
+      .map((uri) => resolveMediaUrl(uri, baseUrl, options))
       .filter((uri): uri is string => uri !== null),
-    audio_summary_url: resolveMediaUrl(report.audio_summary_url, baseUrl),
+    audio_summary_url: resolveMediaUrl(report.audio_summary_url, baseUrl, options),
     findings: report.findings.map((finding) => ({
       ...finding,
-      audio_url: resolveMediaUrl(finding.audio_url, baseUrl),
+      audio_url: resolveMediaUrl(finding.audio_url, baseUrl, options),
     })),
   };
 }
@@ -551,10 +647,11 @@ export function createApiClient(config: ApiClientConfig = {}) {
   };
 
   const ensureConfigured = () => {
-    if (!baseUrl) {
+    const validation = validateApiBaseUrl(baseUrl, { isDev: config.isDev });
+    if (!validation.ok) {
       throw new ApiError(
         'CONFIG_ERROR',
-        'Backend URL is not configured. Set EXPO_PUBLIC_API_URL or enable EXPO_PUBLIC_USE_MOCK=true.',
+        validation.reason ?? 'Backend URL is not configured.',
         { retryable: false }
       );
     }
@@ -745,7 +842,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
         scanTimeoutMs
       );
       const report = validateScanReportPayload(data);
-      return normalizeReportMediaUrls(report, baseUrl);
+      return normalizeReportMediaUrls(report, baseUrl, { isDev: config.isDev });
     },
 
     async listScans(authToken?: string): Promise<ScanSummary[]> {
@@ -778,7 +875,7 @@ export function createApiClient(config: ApiClientConfig = {}) {
       const url = buildApiUrl(baseUrl, `/api/scans/${encodedScanId}`);
       const data = await requestJson(url, { method: 'GET', headers }, reportTimeoutMs);
       const report = validateScanReportPayload(data);
-      return normalizeReportMediaUrls(report, baseUrl);
+      return normalizeReportMediaUrls(report, baseUrl, { isDev: config.isDev });
     },
 
     async deleteScan(scanId: string, authToken?: string): Promise<ApiDeleteScanResponse> {

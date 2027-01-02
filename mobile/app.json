@@ -38,18 +38,31 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Kavach to photograph contracts for pre-signing risk checks."
+          "cameraPermission": "Allow Kavach to photograph contracts for pre-signing risk checks.",
+          "recordAudioAndroid": false
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow Kavach to select contract photos from your gallery."
+          "photosPermission": "Allow Kavach to select contract photos from your gallery.",
+          "microphonePermission": false
         }
       ],
-      "expo-audio",
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
       "expo-font",
-      "expo-secure-store"
+      [
+        "expo-secure-store",
+        {
+          "configureAndroidBackup": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

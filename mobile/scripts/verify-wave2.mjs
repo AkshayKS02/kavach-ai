@@ -1694,7 +1694,12 @@ async function main() {
       const appJson = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'app.json'), 'utf8'));
       assert.equal(appJson?.expo?.android?.allowBackup, false);
       assert.ok(
-        Array.isArray(appJson?.expo?.plugins) && appJson.expo.plugins.includes('expo-secure-store')
+        Array.isArray(appJson?.expo?.plugins) &&
+          appJson.expo.plugins.some(
+            (entry) =>
+              entry === 'expo-secure-store' ||
+              (Array.isArray(entry) && entry[0] === 'expo-secure-store')
+          )
       );
 
       const authCardSrc = fs.readFileSync(

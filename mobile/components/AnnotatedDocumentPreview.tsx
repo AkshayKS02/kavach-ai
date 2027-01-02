@@ -37,6 +37,8 @@ interface AnnotatedDocumentPreviewProps {
   onImageError?: (failedUri: string) => void;
   imageRefreshing?: boolean;
   imageLoadFailed?: boolean;
+  /** Render the vector mock sheet when no imageUri is present (mock demo mode only). */
+  allowMockSheetFallback?: boolean;
 }
 
 export function AnnotatedDocumentPreview({
@@ -52,6 +54,7 @@ export function AnnotatedDocumentPreview({
   onImageError,
   imageRefreshing = false,
   imageLoadFailed = false,
+  allowMockSheetFallback = false,
 }: AnnotatedDocumentPreviewProps) {
   const s = getStrings(language);
   const t = useTypography();
@@ -161,8 +164,8 @@ export function AnnotatedDocumentPreview({
       ) : null}
 
       <View style={styles.previewFrame} onLayout={handleLayout}>
-        {/* Content layer: aspect-preserved real photo or square vector mock sheet */}
-        {imageUri && imageLoadFailed ? (
+        {/* Content layer: aspect-preserved real photo, localized unavailable state, or mock SVG sheet */}
+        {(imageUri && imageLoadFailed) || (!imageUri && !allowMockSheetFallback) ? (
           <View style={styles.imageFallbackWrap}>
             {imageRefreshing ? (
               <>

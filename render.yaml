@@ -1,0 +1,88 @@
+# Optional Render Blueprint for Kavach FastAPI Backend
+# Review carefully before importing into Render. No secrets are embedded below.
+#
+# COST WARNING: Importing this Blueprint with `plan: starter` PROVISIONS A PAID,
+# BILLABLE WEB SERVICE even though `autoDeploy: false` is set. `autoDeploy: false`
+# only prevents subsequent Git pushes from triggering automatic deploys.
+# For a zero-cost smoke test only, change `plan: starter` to `plan: free` before
+# importing (note: Free tier spins down after 15 min idle with ~1 min cold starts
+# and is NOT suitable for reliable production scans).
+
+services:
+  - type: web
+    name: kavach-api
+    runtime: docker
+    region: singapore # Nearest Render region to Karnataka, India
+    plan: starter # PAID plan — avoids free-tier spin-down; switch to `free` only for no-cost evaluation
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: false # Disables push-triggered deploys (does NOT stop Blueprint creation billing)
+    envVars:
+      # --- Runtime & Logging ---
+      - key: MOCK_AI
+        value: "false"
+      - key: LOG_LEVEL
+        value: INFO
+
+      # --- Secrets (configure strictly in Render Dashboard; never commit) ---
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DEVICE_TOKEN_PEPPER
+        sync: false # Generate >= 32 random bytes (e.g. Python secrets.token_urlsafe(32))
+
+      # --- AI Model & TTS Configuration ---
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_TIMEOUT_MS
+        value: "60000" # Keep at 60000; revisit only if real proxy (~100s) vs mobile (90s) timeouts occur
+      - key: SARVAM_TTS_MODEL
+        value: bulbul:v4-flash
+      - key: SARVAM_TTS_SPEAKER
+        value: chaitra_kn_conversation
+      - key: SARVAM_TTS_PER_FINDING
+        value: "false"
+
+      # --- Storage & Strict Device Authentication ---
+      - key: STORAGE_SIGNED_URL_TTL_SECONDS
+        value: "1800"
+      - key: AUTH_REQUIRE_DEVICE_TOKEN
+        value: "true"
+      - key: ALLOW_LEGACY_DEVICE_ID
+        value: "false"
+
+      # --- Rate Limiting & Global Spend Circuit Breaker ---
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_REGISTER_PER_IP_PER_HOUR
+        value: "20"
+      - key: RATE_LIMIT_ROTATE_PER_DEVICE_PER_HOUR
+        value: "10"
+      - key: RATE_LIMIT_LEGIBILITY_PER_DEVICE_PER_MIN
+        value: "30"
+      - key: RATE_LIMIT_SCAN_PER_DEVICE_PER_MIN
+        value: "6"
+      - key: RATE_LIMIT_SCAN_PER_DEVICE_PER_DAY
+        value: "20"
+      - key: RATE_LIMIT_SCAN_GLOBAL_PER_DAY
+        value: "100" # Supervised 10-25 user beta cap (50 for week-1 alpha ramp)
+
+      # --- Proxy Headers (verify actual Render X-Forwarded-For chain first!) ---
+      # Leave false until you inspect live X-Forwarded-For hop count on staging.
+      - key: RATE_LIMIT_TRUST_PROXY_HEADERS
+        value: "false"
+      - key: RATE_LIMIT_TRUSTED_PROXY_HOPS
+        value: "1"
+
+      # --- CORS & Deterministic Cost Rules ---
+      - key: ALLOWED_ORIGINS
+        value: "" # Mobile-only beta; add explicit https:// origins only if hosting web UI
+      - key: DEPOSIT_OPPORTUNITY_COST_RATE
+        value: "0.12"
