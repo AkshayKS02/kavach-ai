@@ -70,20 +70,24 @@ Configure all secrets exclusively in **Render Dashboard → Environment** (never
 
 ---
 
-## 3. Render Deployment Steps (Manual — When Authorized)
+## 3. Render Free-Tier Deployment Steps (Manual — When Authorized)
 
-> **Paid-Plan Warning:** Importing `render.yaml` with `plan: starter` **provisions a paid, billable Render web service immediately**, even though `autoDeploy: false` is set. `autoDeploy: false` only stops future Git pushes from triggering redeploys — it does **not** prevent Blueprint creation charges.
->
-> **No-Cost Evaluation Option:** If you want to test deployment at zero Render compute cost, change `plan: starter` to `plan: free` **before** importing. Free web services spin down after **15 minutes** of inactivity, incur **~1-minute cold starts** on wake (which can cause first-request latency or mobile timeouts), have an ephemeral filesystem, and are **not suitable for reliable production use**.
+> **Free-Tier Scope & Limitations (`plan: free`):**
+> - **Confirm `Free` on preview:** Verify the Blueprint preview shows `Free` (`$0/mo` compute on a Hobby workspace) before applying so no paid instance is provisioned.
+> - **Spin-down & cold starts:** Free web services spin down after **15 minutes** without inbound traffic and take **~1 minute** to wake. A cold start can exceed mobile `15s` auth/list/report timeouts (requiring a retry once awake) and reduce headroom on `90s` scan / `~100s` proxy timeouts.
+> - **Compute & monthly hours:** `~0.1 CPU` and **512 MB RAM** (watch memory during concurrent OpenCV/Pillow uploads). Workspaces include **750 free instance hours/month**; exhausting the allowance suspends free services until the next month.
+> - **Ephemeral filesystem:** Local container files are wiped on restart, redeploy, or spin-down. **Supabase Postgres and private Storage buckets** remain the sole persistent store for devices, scans, rate-limit buckets, images, and audio.
+> - **No Shell / SSH:** Render's Dashboard Shell tab and SSH access are **unavailable** on Free web services; run maintenance scripts from an authorized operator machine (Section 7).
+> - **Supervised beta caveat:** Suitable for zero-cost evaluation and small supervised demos where waking delays are acceptable; **not** suitable for reliable unattended production.
 
 1. Push desired commit to `main` on GitHub (do **not** rely on `autoDeploy`).
-2. In Render Dashboard: **New → Blueprint** (select `render.yaml` and confirm `rootDir`, `dockerfilePath`, `dockerContext`, and `plan` in the preview) *or* **New → Web Service → Connect `kavach-ai`**, setting:
+2. In Render Dashboard: **New → Blueprint** (select `render.yaml` and confirm `rootDir`, `dockerfilePath`, `dockerContext`, and `plan: free` in the preview) *or* **New → Web Service → Connect `kavach-ai`**, setting:
    - Runtime: `Docker`
    - Root Directory: `backend`
    - Dockerfile Path: `./Dockerfile`
    - Health Check Path: `/health`
    - Region: `Singapore`
-   - Plan: `Starter` (**paid**; avoids free-tier spin-down) or `Free` (no-cost evaluation only; see caveats above)
+   - Plan: `Free` (`$0/mo` compute; see limitations above)
    - Note: `render.yaml` keeps `autoDeploy: false` (Render's legacy alias for `autoDeployTrigger: 'off'`).
 3. Enter all `sync: false` secrets in Render's Environment tab.
 4. Trigger a manual deploy.
@@ -131,9 +135,10 @@ Confirm in Render Logs that `app.extractor` token-usage `INFO` lines appear afte
 
 ## 7. Operator Retention Purge Procedure (Manual Only)
 
-Run from Render **Shell** tab (or an operator environment with live Supabase vars exported):
+Render Dashboard **Shell / SSH is unavailable on the Free tier**. Run the retention purge manually from an **authorized operator machine** using the repository's `backend/` virtual environment with live Supabase credentials loaded (never commit or print credentials):
 
 ```bash
+# Run from backend/ on an authorized operator machine
 # 1. Dry-run preview (default — zero deletions, non-PII JSON summary)
 python scripts/purge_expired_scans.py --dry-run --days 90
 

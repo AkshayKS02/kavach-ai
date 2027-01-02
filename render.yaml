@@ -1,24 +1,24 @@
-# Optional Render Blueprint for Kavach FastAPI Backend
+# Optional Render Blueprint for Kavach FastAPI Backend (FREE tier)
 # Review carefully before importing into Render. No secrets are embedded below.
 #
-# COST WARNING: Importing this Blueprint with `plan: starter` PROVISIONS A PAID,
-# BILLABLE WEB SERVICE even though `autoDeploy: false` is set. `autoDeploy: false`
-# only prevents subsequent Git pushes from triggering automatic deploys.
-# For a zero-cost smoke test only, change `plan: starter` to `plan: free` before
-# importing (note: Free tier spins down after 15 min idle with ~1 min cold starts
-# and is NOT suitable for reliable production scans).
+# FREE-TIER NOTE: `plan: free` targets Render's $0/month web service tier
+# (confirm `Free` on the Blueprint preview screen before applying). Free web
+# services have ~0.1 CPU, 512 MB RAM, an ephemeral filesystem (Supabase holds
+# all persistent data), no Shell/SSH access, a 750 free instance-hours/month
+# workspace allowance, and spin down after 15 min idle (~1 min cold start).
+# Intended for zero-cost evaluation/supervised testing, not always-on production.
 
 services:
   - type: web
     name: kavach-api
     runtime: docker
     region: singapore # Nearest Render region to Karnataka, India
-    plan: starter # PAID plan — avoids free-tier spin-down; switch to `free` only for no-cost evaluation
+    plan: free # Zero-cost evaluation tier (15 min spin-down, ~1 min cold start, no Shell/SSH)
     rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeploy: false # Disables push-triggered deploys (does NOT stop Blueprint creation billing)
+    autoDeploy: false # Disables push-triggered deploys (legacy alias for autoDeployTrigger: 'off')
     envVars:
       # --- Runtime & Logging ---
       - key: MOCK_AI
