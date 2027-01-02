@@ -337,20 +337,27 @@ try {
   await check('eas.json defines valid development, preview APK, and production profiles', () => {
     const eas = JSON.parse(fs.readFileSync(path.join(mobileRoot, 'eas.json'), 'utf8'));
     assert.equal(eas.build.development.developmentClient, true);
+    assert.equal(eas.build.development.env.EXPO_PUBLIC_USE_MOCK, 'false');
+    assert.equal(eas.build.development.env.EXPO_PUBLIC_API_URL, undefined);
+
+    for (const [profileName, expectedBuildType] of [
+      ['preview', 'apk'],
+      ['production', 'app-bundle'],
+    ]) {
+      const profile = eas.build[profileName];
+      assert.equal(profile.android.buildType, expectedBuildType);
+      assert.equal(profile.env.EXPO_PUBLIC_USE_MOCK, 'false');
+      const apiUrl = profile.env.EXPO_PUBLIC_API_URL;
+      const validated = validateApiBaseUrl(apiUrl, { isDev: false });
+      assert.equal(validated.ok, true, `${profileName} URL rejected: ${validated.reason}`);
+      assert.ok(!apiUrl.endsWith('/'), `${profileName} URL must not have trailing slash`);
+      const parsed = new URL(apiUrl);
+      assert.equal(parsed.protocol, 'https:');
+      assert.equal(parsed.pathname, '/');
+      assert.equal(parsed.search, '');
+      assert.equal(parsed.hash, '');
+    }
     assert.equal(eas.build.preview.distribution, 'internal');
-    assert.equal(eas.build.preview.android.buildType, 'apk');
-    assert.equal(eas.build.preview.env.EXPO_PUBLIC_USE_MOCK, 'false');
-    assert.equal(
-      eas.build.preview.env.EXPO_PUBLIC_API_URL,
-      'https://REPLACE-WITH-RENDER-BACKEND.invalid'
-    );
-    assert.equal(validateApiBaseUrl(eas.build.preview.env.EXPO_PUBLIC_API_URL, { isDev: false }).ok, false);
-    assert.equal(eas.build.production.android.buildType, 'app-bundle');
-    assert.equal(eas.build.production.env.EXPO_PUBLIC_USE_MOCK, 'false');
-    assert.equal(
-      eas.build.production.env.EXPO_PUBLIC_API_URL,
-      'https://REPLACE-WITH-RENDER-BACKEND.invalid'
-    );
   });
 
   await check('app.json and deviceId.ts preserve security, package, and audio settings', () => {

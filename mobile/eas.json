@@ -21,7 +21,7 @@
       },
       "env": {
         "EXPO_PUBLIC_USE_MOCK": "false",
-        "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-RENDER-BACKEND.invalid"
+        "EXPO_PUBLIC_API_URL": "https://kavach-api-pvx9.onrender.com"
       }
     },
     "production": {
@@ -30,7 +30,7 @@
       },
       "env": {
         "EXPO_PUBLIC_USE_MOCK": "false",
-        "EXPO_PUBLIC_API_URL": "https://REPLACE-WITH-RENDER-BACKEND.invalid"
+        "EXPO_PUBLIC_API_URL": "https://kavach-api-pvx9.onrender.com"
       }
     }
   },
