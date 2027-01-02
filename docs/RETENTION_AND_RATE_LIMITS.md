@@ -58,12 +58,58 @@ Before restarting the live Supabase-backed backend with Phase 1G.4 code:
 - **Rate-limit buckets (`public.rate_limit_buckets`):** auto-pruned opportunistically once `expires_at < now`.
 - **Legacy pre-Phase-1B synthetic rows:** retain untouched until explicitly archived by owner decision.
 
-### Future Owner-Initiated Deletion Endpoints
+### Implemented Owner-Authorized Deletion Endpoints (Phase 1I.1)
+
 1. `DELETE /api/scans/{scan_id}`
-   - **Auth:** Mandatory valid, non-revoked `Authorization: Bearer <device_token>` (`_require_authenticated_device`).
-   - **Authorization:** Match `where id = :scan_id and device_id = :auth.device_id` — return `404` for both missing and cross-device IDs. Never accept a caller-supplied `device_id`.
-   - **Execution order:** Collect object keys from the matched row → delete DB row (or mark `deleted_at` soft-delete tombstone) → remove blobs from `scan-images` and `kannada-audio` → log sanitized deletion audit count (no PII, no signed URLs, no device token).
-   - **Idempotency / Safety:** Never wipe another device's prefix; validate every object key starts with `{auth.device_id}/{scan_id}/`.
-2. `DELETE /api/devices/me`
-   - **Auth:** Mandatory valid Bearer token + explicit mobile confirmation dialog (matching `reconnectAsNewDevice` confirmation pattern).
-   - **Execution order:** Revoke `public.devices.revoked_at` first (prevents concurrent new scans) → enumerate & delete all owned scans and `{auth.device_id}/*` blobs → retain only a minimal non-PII deletion audit record if legally needed.
+   - **Auth:** Mandatory valid, non-revoked `Authorization: Bearer <device_token>` (`_require_authenticated_device`; legacy `device_id` is never accepted).
+   - **Ownership:** Looks up `where id = :scan_id and device_id = :auth.device_id`. Returns HTTP `404` for missing IDs, invalid UUIDs, cross-device IDs, and repeated deletion attempts.
+   - **Key validation:** Every object key in `image_urls`, `audio_summary_url`, and `findings[].audio_url` must strictly match `{auth.device_id}/{scan_id}/{filename}`. Invalid/unowned keys are skipped and counted.
+   - **Partial failure handling:** Deletes owned private blobs from `scan-images` and `kannada-audio` first (missing blobs are treated as idempotently deleted). If any storage delete fails, the database row is **retained** and HTTP `502` is returned so retrying `DELETE /api/scans/{scan_id}` completes cleanup without untracked orphaned blobs.
+   - **Success:** Deletes the DB row with `where id = :scan_id and device_id = :auth.device_id` and returns `{"deleted": true, "scan_id": "...", "deleted_blobs": N}`.
+
+2. `DELETE /api/devices/me` (`?purge_data=true|false`, default `true`)
+   - **Auth:** Mandatory valid, non-revoked Bearer token.
+   - **Execution order:** Sets `public.devices.revoked_at` **first** so concurrent requests using the revoked token immediately receive HTTP `401`. When `purge_data=true`, enumerates only `auth.device_id`'s scans and deletes each via `delete_scan(...)` (never touches other devices' rows or blobs).
+   - **Response:** Returns HTTP `200` (`status="revoked"`) when all owned scans are removed, or HTTP `202` (`status="revoked_partial_cleanup"`) if `failed_scans > 0` so operator retention tooling can finish cleanup.
+   - **Mobile recovery consequences:** Once revoked, the device's stored bearer token can **never** be reused (every protected request returns HTTP `401` and surfaces `AuthErrorCard`). The user must confirm **"Reconnect as New Device"** to clear local credentials and register a fresh anonymous identity; previous anonymous history does not transfer (and was purged if `purge_data=true`).
+
+### Operator Retention Purge CLI (Dry-Run First, Not Auto-Scheduled)
+
+No automatic background scheduler runs against production during closed beta. Operators run `backend/scripts/purge_expired_scans.py` manually:
+
+```bash
+# 1. Dry-run preview (default; zero deletions, non-PII JSON summary)
+python backend/scripts/purge_expired_scans.py --dry-run --days 90
+
+# 2. Local SQLite execution (requires explicit flag AND exact confirmation token)
+python backend/scripts/purge_expired_scans.py --execute --confirm PURGE-EXPIRED-SCANS --days 90
+
+# 3. Live Supabase execution (additionally requires --allow-supabase)
+python backend/scripts/purge_expired_scans.py --execute --confirm PURGE-EXPIRED-SCANS --allow-supabase --days 90
+```
+
+Audit output includes only aggregate counts (`backend`, `candidates_found`, `would_delete_blobs`, `deleted_scans`, `deleted_blobs`, `failed_scans`, `skipped_invalid_keys`, `skipped_invalid_timestamps`) and UTC ISO timestamps (`cutoff_utc`, `oldest_candidate_utc`, `newest_candidate_utc`).
+
+**Recovery for `202 revoked_partial_cleanup`:** When `DELETE /api/devices/me` revokes a device but 1 or more owned scans fail cleanup (`failed_scans > 0`), the revoked token cannot retry. Operators identify residual scans for revoked devices via service-role query (`select s.id from public.scans s join public.devices d on d.device_id = s.device_id where d.revoked_at is not null`), verify owned storage keys strictly match `{device_id}/{scan_id}/`, and rerun `store.delete_scan(scan_id, device_id)` (or let the 90-day retention CLI purge them once expired).
+
+### Global Daily Spend Cap Guidance (`RATE_LIMIT_SCAN_GLOBAL_PER_DAY`)
+
+`RATE_LIMIT_SCAN_GLOBAL_PER_DAY` is enforced atomically across all devices and backend workers inside `public.consume_rate_limit_batch` (using PostgreSQL `now()`). When unset (`None`), **no cross-device daily spend cap is active**.
+
+| Supervised Beta Size | Recommended Cap | Max Daily Gemini Calls (`retry_options=None`) | Max Daily Sarvam Calls (`SARVAM_TTS_PER_FINDING=false`) |
+|---|---:|---:|---:|
+| Tiny alpha (5–10 testers) | `50` | `50` | `50` |
+| Small closed beta (10–25 testers) | `100` | `100` | `100` |
+| Larger closed beta (25–50 testers) | `250` | `250` | `250` |
+
+**Operational caveats:**
+- Fixed UTC-day windows (`00:00Z`–`23:59Z`) can permit up to `2×` the cap across a midnight boundary burst.
+- Upstream Gemini `5xx` errors currently still consume `1` scan quota slot (because the atomic batch runs before extraction to prevent race-condition over-spend).
+- Never enable `RATE_LIMIT_TRUST_PROXY_HEADERS=true` unless deployed behind a reverse proxy that appends the client IP on the right, and verify `RATE_LIMIT_TRUSTED_PROXY_HOPS`.
+
+### HTTPS Deployment Requirements (Before External Users)
+
+- Terminate TLS at a reverse proxy / managed platform (`https://api.<domain>`) and set `EXPO_PUBLIC_API_URL` to HTTPS in production mobile builds.
+- Restrict `ALLOWED_ORIGINS` strictly to production web origins (if any).
+- Set `AUTH_REQUIRE_DEVICE_TOKEN=true`, `ALLOW_LEGACY_DEVICE_ID=false`, strong `DEVICE_TOKEN_PEPPER` (≥32 bytes), explicit `LOCAL_MEDIA_SIGNING_SECRET` if using local fallback, and explicit `RATE_LIMIT_SCAN_GLOBAL_PER_DAY`.
+- Verify `LOG_LEVEL=INFO` emits structured `app.*` token usage and sanitized Gemini error codes to the host log collector.
