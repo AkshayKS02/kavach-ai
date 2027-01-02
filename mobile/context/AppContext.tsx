@@ -14,6 +14,7 @@ import {
   apiClient,
 } from '@/services/api';
 import {
+  clearRevokedDeviceSession,
   initializeDeviceSession,
   reconnectDeviceSession,
   rotateDeviceSession,
@@ -41,6 +42,24 @@ export interface AuthOperationResult {
 export interface MediaRefreshResult {
   ok: boolean;
   report: ScanReport | null;
+  authExpired: boolean;
+  error: string | null;
+}
+
+export interface DeleteScanResult {
+  ok: boolean;
+  notFound: boolean;
+  authExpired: boolean;
+  status?: number;
+  error: string | null;
+}
+
+export interface DeleteDeviceResult {
+  ok: boolean;
+  status?: 'revoked' | 'revoked_partial_cleanup';
+  deviceRevoked: boolean;
+  deletedScans: number;
+  failedScans: number;
   authExpired: boolean;
   error: string | null;
 }
@@ -73,6 +92,8 @@ interface AppContextValue {
   refreshScans: (options?: { isRefresh?: boolean }) => Promise<void>;
   fetchReportById: (id: string, options?: { force?: boolean }) => Promise<ScanReport | null>;
   refreshReportMedia: (id: string) => Promise<MediaRefreshResult>;
+  deleteScan: (id: string) => Promise<DeleteScanResult>;
+  deleteDeviceData: (options?: { purgeData?: boolean }) => Promise<DeleteDeviceResult>;
   upsertScanReport: (report: ScanReport) => void;
   getScanById: (id: string) => ScanReport | undefined;
   getScanSummaries: () => ScanSummary[];
@@ -150,6 +171,7 @@ export function AppProvider({
 
   const identityEpochRef = useRef<number>(0);
   const reconnectingRef = useRef<boolean>(false);
+  const deletingDeviceRef = useRef<boolean>(false);
   const skipNextAutoRefreshRef = useRef<boolean>(false);
 
   const inFlightReportsRef = useRef<Map<string, Promise<ScanReport | null>>>(new Map());
@@ -250,7 +272,7 @@ export function AppProvider({
           'This device session is no longer valid. Please reconnect as a new device.',
       };
     }
-    if (reconnectingRef.current) {
+    if (reconnectingRef.current || deletingDeviceRef.current) {
       return {
         ok: false,
         deviceId: null,
@@ -365,7 +387,7 @@ export function AppProvider({
         'Backend URL is not configured. Set EXPO_PUBLIC_API_URL or enable EXPO_PUBLIC_USE_MOCK=true.';
       return { ok: false, deviceId: null, error: msg };
     }
-    if (reconnectingRef.current) {
+    if (reconnectingRef.current || deletingDeviceRef.current) {
       return {
         ok: false,
         deviceId: null,
@@ -674,6 +696,158 @@ export function AppProvider({
     [reportsById]
   );
 
+  /**
+   * Owner-authorized single scan deletion. Never optimistically removes local
+   * history before server confirmation (404 removes already-deleted stale rows).
+   */
+  const deleteScan = useCallback(
+    async (id: string): Promise<DeleteScanResult> => {
+      if (!id) {
+        return { ok: false, notFound: true, authExpired: false, error: 'Scan not found.' };
+      }
+      const epoch = identityEpochRef.current;
+      try {
+        await apiClient.deleteScan(id);
+        if (epoch !== identityEpochRef.current) {
+          return { ok: false, notFound: false, authExpired: false, error: 'Session changed.' };
+        }
+        setReportsById((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setSummaries((prev) => prev.filter((item) => item.id !== id));
+        setReportErrorById((prev) => {
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        return { ok: true, notFound: false, authExpired: false, error: null };
+      } catch (err) {
+        if (epoch !== identityEpochRef.current) {
+          return { ok: false, notFound: false, authExpired: false, error: 'Session changed.' };
+        }
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not delete this report.';
+        if (err instanceof ApiError && err.status === 401) {
+          deviceAuthExpiredRef.current = true;
+          deviceAuthErrorRef.current = message;
+          setDeviceAuthExpired(true);
+          setDeviceAuthError(message);
+          return { ok: false, notFound: false, authExpired: true, status: 401, error: message };
+        }
+        if (err instanceof ApiError && err.status === 404) {
+          setReportsById((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+          setSummaries((prev) => prev.filter((item) => item.id !== id));
+          return { ok: false, notFound: true, authExpired: false, status: 404, error: message };
+        }
+        const status = err instanceof ApiError ? err.status : undefined;
+        return { ok: false, notFound: false, authExpired: false, status, error: message };
+      }
+    },
+    []
+  );
+
+  /**
+   * Owner-authorized device revocation + optional full scan deletion.
+   * Clears SecureStore credentials ONLY after server confirms revocation.
+   */
+  const deleteDeviceData = useCallback(
+    async (options?: { purgeData?: boolean }): Promise<DeleteDeviceResult> => {
+      const purgeData = options?.purgeData ?? true;
+      if (reconnectingRef.current || deletingDeviceRef.current) {
+        return {
+          ok: false,
+          deviceRevoked: false,
+          deletedScans: 0,
+          failedScans: 0,
+          authExpired: false,
+          error: 'Device session update already in progress.',
+        };
+      }
+      deletingDeviceRef.current = true;
+      try {
+        const res = await apiClient.deleteDevice({ purgeData });
+        if (!res.deviceRevoked) {
+          return {
+            ok: false,
+            deviceRevoked: false,
+            deletedScans: res.deletedScans,
+            failedScans: res.failedScans,
+            authExpired: false,
+            error: 'Server did not confirm device revocation.',
+          };
+        }
+
+        // Clear local state & SecureStore strictly AFTER server confirms revocation.
+        identityEpochRef.current += 1;
+        inFlightReportsRef.current.clear();
+        inFlightForceReportsRef.current.clear();
+        apiClient.setAuthToken(null);
+        await clearRevokedDeviceSession();
+        activeDeviceIdRef.current = null;
+        deviceReadyRef.current = false;
+        deviceAuthExpiredRef.current = false;
+        deviceAuthErrorRef.current = null;
+        setDeviceId(null);
+        setDeviceReady(false);
+        setDeviceAuthExpired(false);
+        setDeviceAuthError(null);
+        setReportsById({});
+        setSummaries([]);
+        setReportLoadingById({});
+        setReportErrorById({});
+        setScansError(null);
+
+        return {
+          ok: res.failedScans === 0,
+          status: res.status,
+          deviceRevoked: true,
+          deletedScans: res.deletedScans,
+          failedScans: res.failedScans,
+          authExpired: false,
+          error: null,
+        };
+      } catch (err) {
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Could not revoke device.';
+        if (err instanceof ApiError && err.status === 401) {
+          deviceAuthExpiredRef.current = true;
+          deviceAuthErrorRef.current = message;
+          setDeviceAuthExpired(true);
+          setDeviceAuthError(message);
+          return {
+            ok: false,
+            deviceRevoked: false,
+            deletedScans: 0,
+            failedScans: 0,
+            authExpired: true,
+            error: message,
+          };
+        }
+        return {
+          ok: false,
+          deviceRevoked: false,
+          deletedScans: 0,
+          failedScans: 0,
+          authExpired: false,
+          error: message,
+        };
+      } finally {
+        deletingDeviceRef.current = false;
+      }
+    },
+    []
+  );
+
   const getScanSummaries = useCallback(() => summaries, [summaries]);
 
   const scans = useMemo(
@@ -741,6 +915,8 @@ export function AppProvider({
       refreshScans,
       fetchReportById,
       refreshReportMedia,
+      deleteScan,
+      deleteDeviceData,
       upsertScanReport,
       getScanById,
       getScanSummaries,
@@ -764,6 +940,8 @@ export function AppProvider({
       reconnectAsNewDevice,
       refreshScans,
       refreshReportMedia,
+      deleteScan,
+      deleteDeviceData,
       reportAuthExpired,
       reportErrorById,
       reportLoadingById,

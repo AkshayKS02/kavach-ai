@@ -36,6 +36,7 @@ export default function HomeScreen() {
     deviceAuthExpired,
     deviceReconnecting,
     reconnectAsNewDevice,
+    deleteDeviceData,
     refreshScans,
     getScanSummaries,
   } = useApp();
@@ -79,6 +80,7 @@ export default function HomeScreen() {
           value={businessProfile}
           onChange={setBusinessProfile}
           language={language}
+          onDeleteAllData={() => deleteDeviceData({ purgeData: true })}
         />
 
         {/* 3. Primary Section: Check Before You Sign */}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -37,6 +38,7 @@ export default function ReportScreen() {
     getScanById,
     fetchReportById,
     refreshReportMedia,
+    deleteScan,
     reportLoadingById,
     reportErrorById,
     deviceAuthError,
@@ -57,21 +59,24 @@ export default function ReportScreen() {
   const [filterTab, setFilterTab] = useState<ReportFilterTab>('all');
   const [refreshing, setRefreshing] = useState(false);
   const [mediaRefreshing, setMediaRefreshing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [failedImagePages, setFailedImagePages] = useState<Record<number, boolean>>({});
   const mediaGuardRef = useRef(createMediaRefreshGuard(1));
   const mediaRefreshInFlightRef = useRef(false);
+  const deletedRef = useRef(false);
 
   // Reset per-report media refresh guards when switching to a different scan.
   useEffect(() => {
     mediaGuardRef.current.reset();
     mediaRefreshInFlightRef.current = false;
+    deletedRef.current = false;
     setFailedImagePages({});
     setMediaRefreshing(false);
   }, [scanId]);
 
   // Fetch full report via GET /api/scans/{id} (Bearer auth) when missing (e.g., after reload or deep link).
   useEffect(() => {
-    if (!scanId || report || isMockMode) return;
+    if (!scanId || report || isMockMode || deletedRef.current) return;
     void fetchReportById(scanId);
   }, [fetchReportById, isMockMode, report, scanId]);
 
@@ -287,6 +292,40 @@ export default function ReportScreen() {
         ? s.audioPreviewMode
         : undefined;
 
+  const handleDeletePress = () => {
+    if (!report || deleting) return;
+    Alert.alert(s.deleteReportConfirmTitle, s.deleteReportConfirmBody, [
+      { text: s.cancel, style: 'cancel' },
+      {
+        text: s.deleteReportConfirmAction,
+        style: 'destructive',
+        onPress: () => {
+          void (async () => {
+            audio.stop();
+            deletedRef.current = true;
+            setDeleting(true);
+            const result = await deleteScan(report.id);
+            setDeleting(false);
+            if (result.ok) {
+              router.replace('/');
+              return;
+            }
+            if (result.notFound) {
+              Alert.alert(s.deleteReportFailedTitle, s.deleteReportNotFoundBody);
+              router.replace('/');
+              return;
+            }
+            deletedRef.current = false;
+            if (result.authExpired) {
+              return;
+            }
+            Alert.alert(s.deleteReportFailedTitle, s.deleteReportFailedBody);
+          })();
+        },
+      },
+    ]);
+  };
+
   return (
     <AppContainer>
       <ScrollView
@@ -441,6 +480,14 @@ export default function ReportScreen() {
               </View>
             )}
           </View>
+
+          <PrimaryButton
+            label={deleting ? s.deletingReport : s.deleteReportAction}
+            icon="delete-outline"
+            variant="ghost"
+            disabled={deleting}
+            onPress={handleDeletePress}
+          />
 
           <Text style={[t('labelSm'), styles.disclaimer]}>
             {s.commercialFlagDisclaimer}

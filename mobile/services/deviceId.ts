@@ -330,6 +330,13 @@ export async function reconnectDeviceSession(
   }
 }
 
+export async function clearRevokedDeviceSession(): Promise<void> {
+  if (inFlightReconnectPromise) {
+    throw new Error('Cannot clear revoked session while reconnect is in progress.');
+  }
+  await clearDeviceCredentials({ strict: false });
+}
+
 export function getCachedDeviceCredentials(): DeviceCredentials | null {
   return cachedCredentials;
 }

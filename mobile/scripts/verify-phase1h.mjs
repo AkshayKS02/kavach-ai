@@ -186,6 +186,14 @@ try {
     assert.ok(costSrc.includes('costDepositAssumptionNote'));
     assert.ok(costSrc.includes('costActualCashOutflow'));
     assert.ok(costSrc.includes('trueBoxSafe'));
+    assert.equal(STRINGS.en.perMonthShort, '/mo');
+    assert.equal(STRINGS.kn.perMonthShort, '/ತಿಂ');
+    const perMonthMatches = costSrc.match(/s\.perMonthShort/g) ?? [];
+    assert.equal(perMonthMatches.length, 2, 'CostComparisonCard should append /mo to both monthly disclosure lines');
+
+    const findingCardSrc = fs.readFileSync(path.join(mobileRoot, 'components', 'FindingCard.tsx'), 'utf8');
+    assert.match(findingCardSrc, /leftBadges:\s*\{[^}]*flexWrap:\s*'wrap'/s);
+    assert.match(findingCardSrc, /topRow:\s*\{[^}]*alignItems:\s*'flex-start'/s);
 
     const previewSrc = fs.readFileSync(path.join(mobileRoot, 'components', 'AnnotatedDocumentPreview.tsx'), 'utf8');
     assert.ok(previewSrc.includes('onError'));

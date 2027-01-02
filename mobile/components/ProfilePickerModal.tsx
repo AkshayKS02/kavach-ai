@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { PROFILE_OPTIONS, getProfileLabel, getStrings } from '@/constants/i18n';
 import { colors, layout, radii, spacing } from '@/constants/theme';
@@ -10,17 +10,74 @@ interface ProfilePickerModalProps {
   value: BusinessProfile;
   onChange: (profile: BusinessProfile) => void;
   language: Language;
+  onDeleteAllData?: () => Promise<{
+    ok: boolean;
+    deviceRevoked: boolean;
+    deletedScans: number;
+    failedScans: number;
+    status?: 'revoked' | 'revoked_partial_cleanup';
+    authExpired: boolean;
+  }>;
 }
 
 export function ProfilePickerModal({
   value,
   onChange,
   language,
+  onDeleteAllData,
 }: ProfilePickerModalProps) {
   const [visible, setVisible] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
   const s = getStrings(language);
   const t = useTypography();
   const activeLabel = getProfileLabel(value, language);
+
+  const handleDeleteAllPress = () => {
+    if (!onDeleteAllData || deletingAll) return;
+    Alert.alert(s.deleteAllStep1Title, s.deleteAllStep1Body, [
+      { text: s.cancel, style: 'cancel' },
+      {
+        text: s.deleteAllStep1Continue,
+        style: 'destructive',
+        onPress: () => {
+          Alert.alert(s.deleteAllStep2Title, s.deleteAllStep2Body, [
+            { text: s.cancel, style: 'cancel' },
+            {
+              text: s.deleteAllStep2Confirm,
+              style: 'destructive',
+              onPress: () => {
+                void (async () => {
+                  setDeletingAll(true);
+                  const res = await onDeleteAllData();
+                  setDeletingAll(false);
+                  if (res.deviceRevoked) {
+                    setVisible(false);
+                    if (res.status === 'revoked_partial_cleanup' || res.failedScans > 0) {
+                      Alert.alert(
+                        s.deleteAllPartialTitle,
+                        s.deleteAllPartialBody(res.deletedScans, res.failedScans)
+                      );
+                    } else {
+                      Alert.alert(
+                        s.deleteAllSuccessTitle,
+                        s.deleteAllSuccessBody(res.deletedScans)
+                      );
+                    }
+                    return;
+                  }
+                  if (res.authExpired) {
+                    setVisible(false);
+                    return;
+                  }
+                  Alert.alert(s.deleteAllFailedTitle, s.deleteAllFailedBody);
+                })();
+              },
+            },
+          ]);
+        },
+      },
+    ]);
+  };
 
   return (
     <>
@@ -130,6 +187,29 @@ export function ProfilePickerModal({
                 );
               })}
             </ScrollView>
+
+            {onDeleteAllData ? (
+              <View style={styles.privacySection}>
+                <Text style={[t('labelSm'), styles.privacyTitle]}>
+                  {s.dataPrivacySectionTitle}
+                </Text>
+                <Pressable
+                  onPress={handleDeleteAllPress}
+                  disabled={deletingAll}
+                  accessibilityRole="button"
+                  accessibilityLabel={s.deleteAllDataAction}
+                  style={({ pressed }) => [
+                    styles.deleteAllBtn,
+                    pressed ? styles.deleteAllBtnPressed : null,
+                  ]}
+                >
+                  <MaterialIcons name="delete-forever" size={20} color={colors.onErrorContainer} />
+                  <Text style={[t('labelMd'), styles.deleteAllText]}>
+                    {deletingAll ? s.deletingAllData : s.deleteAllDataAction}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : null}
           </Pressable>
         </Pressable>
       </Modal>
@@ -245,5 +325,33 @@ const styles = StyleSheet.create({
   optionTextWrap: {
     flex: 1,
     gap: spacing.gutterXs,
+  },
+  privacySection: {
+    borderTopWidth: layout.borderWidth,
+    borderTopColor: colors.outlineVariant,
+    paddingTop: spacing.gutterMd,
+    gap: spacing.gutterSm,
+  },
+  privacyTitle: {
+    color: colors.onSurfaceVariant,
+  },
+  deleteAllBtn: {
+    minHeight: layout.minTouchTarget,
+    borderRadius: radii.md,
+    borderWidth: layout.borderWidth,
+    borderColor: colors.error,
+    backgroundColor: colors.errorContainer,
+    paddingHorizontal: spacing.gutterMd,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.gutterSm,
+  },
+  deleteAllBtnPressed: {
+    opacity: 0.88,
+  },
+  deleteAllText: {
+    color: colors.onErrorContainer,
+    flexShrink: 1,
   },
 });

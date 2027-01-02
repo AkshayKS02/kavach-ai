@@ -184,7 +184,7 @@ export function CostComparisonCard({
           </Text>
           {effectiveDeposit !== null ? (
             <Text style={[t('labelSm'), styles.disclosureBody, tabularNums]}>
-              {`${formatINR(effectiveDeposit)} × (${formatRatePct(oppRate)}% ÷ 12) = ${formatINR(oppMonthly)}`}
+              {`${formatINR(effectiveDeposit)} × (${formatRatePct(oppRate)}% ÷ 12) = ${formatINR(oppMonthly)}${s.perMonthShort}`}
             </Text>
           ) : null}
           <Text style={[t('labelSm'), styles.disclosureBody]}>
@@ -192,7 +192,7 @@ export function CostComparisonCard({
           </Text>
           {monthlyCashOutflow !== null ? (
             <Text style={[t('labelSm'), styles.cashOutflowRow, tabularNums]}>
-              {`${s.costActualCashOutflow}: ${formatINR(monthlyCashOutflow)}`}
+              {`${s.costActualCashOutflow}: ${formatINR(monthlyCashOutflow)}${s.perMonthShort}`}
             </Text>
           ) : null}
         </View>

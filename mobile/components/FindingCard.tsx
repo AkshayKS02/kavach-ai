@@ -91,15 +91,17 @@ const styles = StyleSheet.create({
   },
   topRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     gap: spacing.gutterSm,
   },
   leftBadges: {
+    flex: 1,
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.gutterSm,
-    flexShrink: 1,
+    minWidth: 0,
   },
   numBadge: {
     width: 24,

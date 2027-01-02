@@ -24,6 +24,19 @@ export interface ApiDeviceCredentials {
   deviceToken: string;
 }
 
+export interface ApiDeleteScanResponse {
+  deleted: boolean;
+  scanId: string;
+  deletedBlobs: number;
+}
+
+export interface ApiDeleteDeviceResponse {
+  status: 'revoked' | 'revoked_partial_cleanup';
+  deviceRevoked: boolean;
+  deletedScans: number;
+  failedScans: number;
+}
+
 const SAFE_DEVICE_ID_RE = /^[A-Za-z0-9._-]+$/;
 const SAFE_AUTH_TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 
@@ -766,6 +779,88 @@ export function createApiClient(config: ApiClientConfig = {}) {
       const data = await requestJson(url, { method: 'GET', headers }, reportTimeoutMs);
       const report = validateScanReportPayload(data);
       return normalizeReportMediaUrls(report, baseUrl);
+    },
+
+    async deleteScan(scanId: string, authToken?: string): Promise<ApiDeleteScanResponse> {
+      if (useMock) {
+        const before = mockReports.length;
+        mockReports = mockReports.filter((item) => item.id !== scanId);
+        if (mockReports.length === before) {
+          throw new ApiError('HTTP_ERROR', 'Scan not found.', {
+            status: 404,
+            retryable: false,
+          });
+        }
+        return { deleted: true, scanId, deletedBlobs: 0 };
+      }
+      ensureConfigured();
+      const headers = resolveAuthHeader(authToken);
+      const encodedScanId = encodeURIComponent(scanId);
+      const url = buildApiUrl(baseUrl, `/api/scans/${encodedScanId}`);
+      const data = await requestJson(url, { method: 'DELETE', headers }, reportTimeoutMs);
+      if (
+        !isRecord(data) ||
+        data.deleted !== true ||
+        typeof data.scan_id !== 'string' ||
+        typeof data.deleted_blobs !== 'number'
+      ) {
+        throw new ApiError('PARSE_ERROR', 'Unexpected scan delete response from server.', {
+          retryable: true,
+        });
+      }
+      return {
+        deleted: true,
+        scanId: data.scan_id,
+        deletedBlobs: data.deleted_blobs,
+      };
+    },
+
+    async deleteDevice(options?: {
+      purgeData?: boolean;
+      authToken?: string;
+    }): Promise<ApiDeleteDeviceResponse> {
+      const purgeData = options?.purgeData ?? true;
+      if (useMock) {
+        if (purgeData) {
+          const count = mockReports.length;
+          mockReports = [];
+          return {
+            status: 'revoked',
+            deviceRevoked: true,
+            deletedScans: count,
+            failedScans: 0,
+          };
+        }
+        return {
+          status: 'revoked',
+          deviceRevoked: true,
+          deletedScans: 0,
+          failedScans: 0,
+        };
+      }
+      ensureConfigured();
+      const headers = resolveAuthHeader(options?.authToken);
+      const url = buildApiUrl(baseUrl, '/api/devices/me', {
+        purge_data: purgeData ? 'true' : 'false',
+      });
+      const data = await requestJson(url, { method: 'DELETE', headers }, listTimeoutMs);
+      if (
+        !isRecord(data) ||
+        (data.status !== 'revoked' && data.status !== 'revoked_partial_cleanup') ||
+        typeof data.device_revoked !== 'boolean' ||
+        typeof data.deleted_scans !== 'number' ||
+        typeof data.failed_scans !== 'number'
+      ) {
+        throw new ApiError('PARSE_ERROR', 'Unexpected device deletion response from server.', {
+          retryable: false,
+        });
+      }
+      return {
+        status: data.status,
+        deviceRevoked: data.device_revoked,
+        deletedScans: data.deleted_scans,
+        failedScans: data.failed_scans,
+      };
     },
   };
 }

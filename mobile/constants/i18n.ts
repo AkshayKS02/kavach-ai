@@ -177,6 +177,7 @@ export const STRINGS = {
     costAssumedLabel: 'Assumed',
     costNotInTotalNote: 'Shown for clarity — not double-counted',
     costActualCashOutflow: 'Monthly cash paid (excl. deposit est.)',
+    perMonthShort: '/mo',
     costDepositAssumptionTitle: (pct: string) =>
       `Locked deposit financing estimate (${pct}%/yr assumed)`,
     costDepositAssumptionNote:
@@ -243,6 +244,38 @@ export const STRINGS = {
     emptyHistory: 'No saved scans match this filter yet.',
     startFirstScan: 'Start a New Scan',
     savedCount: (n: number) => `${n} saved`,
+
+    // Phase 1I.3 Data Deletion & Revocation
+    deleteReportAction: 'Delete Report',
+    deleteReportConfirmTitle: 'Delete this report?',
+    deleteReportConfirmBody:
+      'This permanently deletes this report, its document image and Kannada audio. This cannot be undone.',
+    deleteReportConfirmAction: 'Delete Permanently',
+    deletingReport: 'Deleting report...',
+    deleteReportFailedTitle: 'Could not delete report',
+    deleteReportFailedBody:
+      'The server could not finish deleting this report. Your history was not removed — please try again.',
+    deleteReportNotFoundBody: 'This report was already deleted or is no longer available.',
+    dataPrivacySectionTitle: 'Data & Device Privacy',
+    deleteAllDataAction: 'Delete All Data & Revoke Device',
+    deleteAllStep1Title: 'Delete all data & revoke device?',
+    deleteAllStep1Body:
+      'All saved scans, document images, and Kannada audio on the server will be permanently deleted, and this device credential will be permanently revoked. Reconnecting later creates a new anonymous identity and cannot restore deleted history.',
+    deleteAllStep1Continue: 'Continue',
+    deleteAllStep2Title: 'Final Confirmation',
+    deleteAllStep2Body:
+      'This action is permanent and irreversible. Are you sure you want to delete all server-side data and revoke this device now?',
+    deleteAllStep2Confirm: 'Yes, Delete Everything',
+    deletingAllData: 'Deleting data...',
+    deleteAllSuccessTitle: 'Data deleted & device revoked',
+    deleteAllSuccessBody: (count: number) =>
+      `Deleted ${count} scan(s) and permanently revoked this device credential. Reconnecting will create a new anonymous identity.`,
+    deleteAllPartialTitle: 'Device revoked — partial cleanup',
+    deleteAllPartialBody: (deleted: number, failed: number) =>
+      `This device credential is revoked. Deleted ${deleted} scan(s), but ${failed} scan(s) could not be fully cleaned up right now and are flagged for operator retention cleanup.`,
+    deleteAllFailedTitle: 'Could not revoke device',
+    deleteAllFailedBody:
+      'Your device credentials were not cleared because the server did not confirm revocation. Please check your connection and try again.',
   },
   kn: {
     brandName: 'ಕವಚ',
@@ -363,6 +396,7 @@ export const STRINGS = {
     costAssumedLabel: 'ಅಂದಾಜು',
     costNotInTotalNote: 'ಸ್ಪಷ್ಟತೆಗಾಗಿ ಮಾತ್ರ — ಎರಡು ಬಾರಿ ಎಣಿಸಿಲ್ಲ',
     costActualCashOutflow: 'ಮಾಸಿಕ ನಗದು ಪಾವತಿ (ಠೇವಣಿ ಅಂದಾಜು ಹೊರತುಪಡಿಸಿ)',
+    perMonthShort: '/ತಿಂ',
     costDepositAssumptionTitle: (pct: string) =>
       `ಠೇವಣಿ ಬಂಡವಾಳ ಅವಕಾಶ ವೆಚ್ಚ (ವಾರ್ಷಿಕ ${pct}% ಅಂದಾಜು)`,
     costDepositAssumptionNote:
@@ -428,6 +462,38 @@ export const STRINGS = {
     emptyHistory: 'ಈ ಫಿಲ್ಟರ್‌ಗೆ ಯಾವುದೇ ಸ್ಕ್ಯಾನ್‌ಗಳಿಲ್ಲ.',
     startFirstScan: 'ಹೊಸ ಸ್ಕ್ಯಾನ್ ಪ್ರಾರಂಭಿಸಿ',
     savedCount: (n: number) => `${n} ಉಳಿಸಲಾಗಿದೆ`,
+
+    // Phase 1I.3 Data Deletion & Revocation
+    deleteReportAction: 'ವರದಿ ಅಳಿಸಿ',
+    deleteReportConfirmTitle: 'ಈ ವರದಿಯನ್ನು ಅಳಿಸಬೇಕೇ?',
+    deleteReportConfirmBody:
+      'ಇದು ಈ ವರದಿ, ಅದರ ದಾಖಲೆ ಫೋಟೋ ಮತ್ತು ಕನ್ನಡ ಆಡಿಯೋವನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸುತ್ತದೆ. ಇದನ್ನು ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ.',
+    deleteReportConfirmAction: 'ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಿ',
+    deletingReport: 'ವರದಿ ಅಳಿಸಲಾಗುತ್ತಿದೆ...',
+    deleteReportFailedTitle: 'ವರದಿ ಅಳಿಸಲು ಆಗಲಿಲ್ಲ',
+    deleteReportFailedBody:
+      'ಸರ್ವರ್ ಈ ವರದಿಯನ್ನು ಸಂಪೂರ್ಣವಾಗಿ ಅಳಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ನಿಮ್ಮ ಇತಿಹಾಸವನ್ನು ತೆಗೆಯಲಾಗಿಲ್ಲ — ದಯವಿಟ್ಟು ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
+    deleteReportNotFoundBody: 'ಈ ವರದಿಯನ್ನು ಈಗಾಗಲೇ ಅಳಿಸಲಾಗಿದೆ ಅಥವಾ ಲಭ್ಯವಿಲ್ಲ.',
+    dataPrivacySectionTitle: 'ಡೇಟಾ ಮತ್ತು ಸಾಧನ ಗೌಪ್ಯತೆ',
+    deleteAllDataAction: 'ಎಲ್ಲಾ ಡೇಟಾ ಅಳಿಸಿ ಮತ್ತು ಸಾಧನ ರದ್ದುಮಾಡಿ',
+    deleteAllStep1Title: 'ಎಲ್ಲಾ ಡೇಟಾ ಅಳಿಸಿ ಸಾಧನ ರದ್ದುಮಾಡಬೇಕೇ?',
+    deleteAllStep1Body:
+      'ಸರ್ವರ್‌ನಲ್ಲಿರುವ ಎಲ್ಲಾ ಉಳಿಸಿದ ಸ್ಕ್ಯಾನ್‌ಗಳು, ದಾಖಲೆ ಫೋಟೋಗಳು ಮತ್ತು ಕನ್ನಡ ಆಡಿಯೋ ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲ್ಪಡುತ್ತವೆ ಮತ್ತು ಈ ಸಾಧನದ ರುಜುವಾತು ಶಾಶ್ವತವಾಗಿ ರದ್ದಾಗುತ್ತದೆ. ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿದಾಗ ಹೊಸ ಅನಾಮಧೇಯ ಗುರುತು ರಚನೆಯಾಗುತ್ತದೆ ಮತ್ತು ಅಳಿಸಿದ ಇತಿಹಾಸ ಮರಳಿ ಬರುವುದಿಲ್ಲ.',
+    deleteAllStep1Continue: 'ಮುಂದುವರಿಸಿ',
+    deleteAllStep2Title: 'ಅಂತಿಮ ದೃಢೀಕರಣ',
+    deleteAllStep2Body:
+      'ಈ ಕ್ರಿಯೆ ಶಾಶ್ವತವಾಗಿದೆ ಮತ್ತು ಬದಲಾಯಿಸಲು ಸಾಧ್ಯವಿಲ್ಲ. ಎಲ್ಲಾ ಸರ್ವರ್ ಡೇಟಾ ಅಳಿಸಿ ಈ ಸಾಧನವನ್ನು ಈಗ ರದ್ದುಮಾಡಲು ಖಚಿತವೇ?',
+    deleteAllStep2Confirm: 'ಹೌದು, ಎಲ್ಲವನ್ನೂ ಅಳಿಸಿ',
+    deletingAllData: 'ಡೇಟಾ ಅಳಿಸಲಾಗುತ್ತಿದೆ...',
+    deleteAllSuccessTitle: 'ಡೇಟಾ ಅಳಿಸಲಾಗಿದೆ ಮತ್ತು ಸಾಧನ ರದ್ದಾಗಿದೆ',
+    deleteAllSuccessBody: (count: number) =>
+      `${count} ಸ್ಕ್ಯಾನ್‌ಗಳನ್ನು ಅಳಿಸಿ ಈ ಸಾಧನದ ರುಜುವಾತನ್ನು ಶಾಶ್ವತವಾಗಿ ರದ್ದುಮಾಡಲಾಗಿದೆ. ಮತ್ತೆ ಸಂಪರ್ಕಿಸಿದಾಗ ಹೊಸ ಅನಾಮಧೇಯ ಗುರುತು ರಚನೆಯಾಗುತ್ತದೆ.`,
+    deleteAllPartialTitle: 'ಸಾಧನ ರದ್ದಾಗಿದೆ — ಭಾಗಶಃ ಸ್ವಚ್ಛತೆ',
+    deleteAllPartialBody: (deleted: number, failed: number) =>
+      `ಈ ಸಾಧನದ ರುಜುವಾತು ರದ್ದಾಗಿದೆ. ${deleted} ಸ್ಕ್ಯಾನ್ ಅಳಿಸಲಾಗಿದೆ, ಆದರೆ ${failed} ಸ್ಕ್ಯಾನ್ ಪೂರ್ಣವಾಗಿ ಸ್ವಚ್ಛಗೊಳಿಸಲು ಆಗಿಲ್ಲ ಮತ್ತು ಆಪರೇಟರ್ ಸ್ವಚ್ಛತೆಗೆ ಗುರುತಿಸಲಾಗಿದೆ.`,
+    deleteAllFailedTitle: 'ಸಾಧನ ರದ್ದುಮಾಡಲು ಆಗಲಿಲ್ಲ',
+    deleteAllFailedBody:
+      'ಸರ್ವರ್ ರದ್ದತಿಯನ್ನು ದೃಢಪಡಿಸದ ಕಾರಣ ನಿಮ್ಮ ಸಾಧನದ ರುಜುವಾತು ಅಳಿಸಲಾಗಿಲ್ಲ. ಸಂಪರ್ಕ ಪರಿಶೀಲಿಸಿ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
   },
 } as const;
 
